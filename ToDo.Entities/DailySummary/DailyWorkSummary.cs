@@ -58,6 +58,19 @@ namespace ToDo.Entities.DailySummary
         [Column(TypeName = "text")]
         public string TotalSummary { get; set; } = string.Empty;
 
+        public const int MaximumEditableLength = 65535;
+
+        [Column(TypeName = "longtext")]
+        public string? EditedSummary { get; set; }
+
+        // AI text the author actually started from, even after a later AI regeneration.
+        [Column(TypeName = "longtext")]
+        public string? EditSourceSummary { get; set; }
+
+        public DateTime? LastHumanEditedAt { get; set; }
+
+        public int HumanRevision { get; set; }
+
         /// <summary>
         /// 汇总状态（0=待生成 1=已生成 2=生成失败）
         /// </summary>

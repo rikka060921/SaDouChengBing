@@ -1,0 +1,121 @@
+@page
+@model ToDo.Razor.Pages.Effectiveness.MembersModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "成员活跃度与效能评分";
+}
+<link rel="stylesheet" href="~/css/effectiveness.css" asp-append-version="true" />
+
+<partial name="_EffectivenessFilter" model="Model" />
+
+<div class="eff-notice"><i class="bi bi-info-circle"></i> 评分用于发现协作瓶颈和改进方向，不作为考核依据。所有分数均可通过“数据口径”追溯原始数据与公式。</div>
+
+@if (Model.CanEditWeights)
+{
+<details class="eff-weight-settings">
+    <summary><span>调整五维权重</span><small>@Model.WeightSummary</small></summary>
+    <form method="get" class="eff-weight-form">
+        <input type="hidden" name="projectId" value="@Model.ProjectId" />
+        <input type="hidden" name="memberId" value="@Model.MemberId" />
+        <input type="hidden" name="range" value="@Model.Range" />
+        <input type="hidden" name="startDate" value='@(Model.StartDate?.ToString("yyyy-MM-dd"))' />
+        <input type="hidden" name="endDate" value='@(Model.EndDate?.ToString("yyyy-MM-dd"))' />
+        <label>完成量<input type="number" name="wCompletion" value="@Model.WCompletion" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>按时率<input type="number" name="wOnTime" value="@Model.WOnTime" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>质量<input type="number" name="wQuality" value="@Model.WQuality" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>协作<input type="number" name="wCollaboration" value="@Model.WCollaboration" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>响应<input type="number" name="wResponse" value="@Model.WResponse" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>响应·参会率<input type="number" name="wAttend" value="@Model.WAttend" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>响应·发言<input type="number" name="wSpeech" value="@Model.WSpeech" min="0" max="100" step="5" class="form-control form-control-sm" /></label>
+        <label>满分发言次数<small>次/场</small><input type="number" name="speechTarget" value="@Model.SpeechTarget" min="1" max="50" step="1" class="form-control form-control-sm" /></label>
+        <button type="submit" class="btn btn-primary btn-sm">应用权重</button>
+        <a asp-page="/Effectiveness/Members" asp-route-projectId="@Model.ProjectId" asp-route-memberId="@Model.MemberId" asp-route-range="@Model.Range" asp-route-startDate='@(Model.StartDate?.ToString("yyyy-MM-dd"))' asp-route-endDate='@(Model.EndDate?.ToString("yyyy-MM-dd"))' class="btn btn-outline-secondary btn-sm">恢复默认</a>
+        <span>系统按权重相对比例计算，不要求合计为 100。</span>
+    </form>
+</details>
+}
+
+<div class="eff-kpis">
+    <div class="eff-kpi"><div class="k">@(Model.MemberId.HasValue ? "成员综合评分" : "团队综合评分")</div><div class="v">@(Model.TeamScore?.ToString("0.0") ?? "—")<small>分</small></div><div class="d">按当前五维权重实时计算</div></div>
+    <div class="eff-kpi"><div class="k">人均闭环任务</div><div class="v">@Model.AverageClosed<small>项</small></div><div class="d">完成时间位于所选区间</div></div>
+    <div class="eff-kpi"><div class="k">任务返工率</div><div class="v">@Model.TeamReworkRate<small>%</small></div><div class="d">待审核或完成后被重新打开</div></div>
+    <div class="eff-kpi"><div class="k">评价覆盖人数</div><div class="v">@Model.CoveredMembers<small>/ @Model.DisplayRows.Count 人</small></div><div class="d">会议数据共 @Model.MeetingCount 场@(Model.CacheOnlyMeetingCount > 0 ? $"（含缓存 {Model.CacheOnlyMeetingCount} 场未导入纪要）" : string.Empty)</div></div>
+</div>
+
+<div class="eff-grid">
+    <section class="eff-card eff-wide">
+        <div class="eff-card-head">
+            <div class="eff-chart-tabs" role="tablist" aria-label="成员效能图表">
+                <button type="button" class="eff-chart-tab active" data-member-chart="rankingPanel" role="tab" aria-selected="true">综合评分</button>
+                <button type="button" class="eff-chart-tab" data-member-chart="heatPanel" role="tab" aria-selected="false">五维矩阵</button>
+            </div>
+            <span id="memberChartHint">选择成员后仍保留当前项目全员排行，便于对照</span>
+        </div>
+        <div id="rankingPanel" class="eff-chart-panel" role="tabpanel"><div id="memberRanking" class="eff-chart"></div></div>
+        <div id="heatPanel" class="eff-chart-panel" role="tabpanel" hidden><div id="memberHeat" class="eff-chart tall"></div></div>
+    </section>
+    <section class="eff-card eff-wide">
+        <div class="eff-card-head"><h2>评分明细</h2><span>五列与五维矩阵一一对应，小字为原始数据</span></div>
+        <div class="eff-table-wrap">
+            <table class="table eff-table eff-member-table">
+                <thead><tr><th>成员</th><th>完成量</th><th>按时率</th><th>质量</th><th>协作</th><th>响应</th><th>覆盖维度</th><th>综合分</th></tr></thead>
+                <tbody>
+                @foreach (var row in Model.DisplayRows)
+                {
+                    <tr>
+                        <td>@row.MemberName</td>
+                        <td>@(row.CompletionScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">闭环 @row.ClosedTasks 项</small></td>
+                        <td>@(row.OnTimeScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">@(row.OnTimeRate.HasValue ? $"按期 {row.OnTimeRate.Value:0.0}%" : "无截止任务")</small></td>
+                        <td>@(row.QualityScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">返工 @row.ReworkCount 次（@row.ReworkRate%）</small></td>
+                        <td>@(row.CollaborationScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">评论 @row.Comments 条</small></td>
+                        <td>@(row.ResponseScore?.ToString("0.0") ?? "—")<small class="d-block text-muted" title="参会率只统计有会议纪要或腾讯转写缓存、可判断参会的会议；既无纪要也无转写的会议不计入分母">参会 @row.MeetingsAttended/@row.MeetingsTotal · 发言 @row.Speeches 次</small></td>
+                        <td>@row.Coverage / 5</td>
+                        <td><strong>@(row.Score?.ToString("0.0") ?? "数据不足")</strong></td>
+                    </tr>
+                }
+                @if (Model.DisplayRows.Count == 0)
+                {
+                    <tr><td colspan="8" class="text-center text-muted">当前筛选范围内没有可评价成员</td></tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+@section Scripts {
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script>
+const rankingNames = @Html.Raw(JsonSerializer.Serialize(Model.RankingNames));
+const rankingScores = @Html.Raw(JsonSerializer.Serialize(Model.RankingScores));
+const heatNames = @Html.Raw(JsonSerializer.Serialize(Model.HeatNames));
+const heatData = @Html.Raw(JsonSerializer.Serialize(Model.HeatData));
+const dimensionNames = @Html.Raw(JsonSerializer.Serialize(MembersModel.DimensionNames));
+const selectedMember = @Html.Raw(JsonSerializer.Serialize(Model.MemberId.HasValue ? Model.DisplayRows.FirstOrDefault()?.MemberName : null));
+const axis = {axisLine:{lineStyle:{color:'#dbe2e9'}},axisTick:{show:false},axisLabel:{color:'#6b7b8c',fontSize:11},splitLine:{lineStyle:{color:'#eef2f5'}}};
+const charts = {};
+function makeChart(id, option) { const el=document.getElementById(id); if(!el)return; const chart=echarts.init(el); charts[id]=chart; chart.setOption(option); window.addEventListener('resize',()=>chart.resize()); }
+function emptyOption(text) { return {graphic:{type:'text',left:'center',top:'middle',style:{text:text,fill:'#6b7b8c',fontSize:13}},xAxis:{show:false},yAxis:{show:false},series:[]}; }
+makeChart('memberRanking', rankingNames.length ? {
+    tooltip:{trigger:'axis',formatter:p=>`${p[0].name}：${p[0].value} 分`},grid:{left:85,right:55,top:20,bottom:35},
+    xAxis:{type:'value',min:0,max:100,...axis},yAxis:{type:'category',inverse:true,data:rankingNames,...axis},
+    series:[{type:'bar',barWidth:18,data:rankingScores.map((value,index)=>({value,itemStyle:{color:rankingNames[index]===selectedMember?'#c6742a':'#2f6bff',borderRadius:[0,3,3,0]}})),label:{show:true,position:'right',color:'#16202b',fontSize:11}}]
+} : emptyOption('当前成员暂无足够数据生成综合评分'));
+makeChart('memberHeat', heatNames.length ? {
+    tooltip:{position:'top',confine:true,formatter:p=>`${heatNames[p.value[1]]} · ${dimensionNames[p.value[0]]}：${p.value[2] == null ? '数据不足' : p.value[2]+' 分'}`},
+    grid:{left:85,right:24,top:24,bottom:72},
+    xAxis:{type:'category',data:dimensionNames,splitArea:{show:true},...axis,splitLine:{show:false}},
+    yAxis:{type:'category',data:heatNames,splitArea:{show:true},...axis,splitLine:{show:false}},
+    visualMap:{min:0,max:100,calculable:true,orient:'horizontal',left:'center',bottom:8,itemWidth:12,itemHeight:80,textStyle:{color:'#6b7b8c',fontSize:11},inRange:{color:['#f3f6f9','#dbe8f3','#9dbbd3','#4f83ad','#1f5c8b']}},
+    series:[{type:'heatmap',data:heatData,label:{show:true,color:'#fff',textBorderColor:'rgba(22,32,43,.35)',textBorderWidth:1,fontSize:11,formatter:p=>p.value[2] == null ? '—' : p.value[2]},itemStyle:{borderColor:'#fff',borderWidth:2},emphasis:{itemStyle:{shadowBlur:8,shadowColor:'rgba(22,34,46,.3)'}}}]
+} : emptyOption('当前筛选范围内没有成员评分数据'));
+document.querySelectorAll('[data-member-chart]').forEach(button=>button.addEventListener('click',()=>{
+    const targetId=button.dataset.memberChart;
+    document.querySelectorAll('.eff-chart-panel').forEach(panel=>panel.hidden=panel.id!==targetId);
+    document.querySelectorAll('[data-member-chart]').forEach(tab=>{const active=tab===button;tab.classList.toggle('active',active);tab.setAttribute('aria-selected',active);});
+    document.getElementById('memberChartHint').textContent=targetId==='rankingPanel'?'选择成员后仍保留当前项目全员排行，便于对照':'颜色越深分值越高；“—”表示数据不足';
+    const chartId=targetId==='rankingPanel'?'memberRanking':'memberHeat';
+    requestAnimationFrame(()=>charts[chartId]?.resize());
+}));
+</script>
+}

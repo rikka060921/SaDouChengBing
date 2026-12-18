@@ -62,6 +62,11 @@ public class MeetingPreparationModel : PageModel
     /// <summary>上次会议至今已完成的任务，按项目分组（projectId → 列表）</summary>
     public Dictionary<int, List<MeetingPrepTaskRow>> RecentlyCompletedByProject { get; set; } = new();
     public bool IsReadOnly { get; set; }
+    /// <summary>从任务编辑页回跳时传入的新建任务ID，用于自动勾选并高亮</summary>
+    [BindProperty(SupportsGet = true)]
+    public int NewTaskId { get; set; }
+    /// <summary>当前用户可新建任务的项目ID集合，供前端控制「新建任务」按钮权限</summary>
+    public HashSet<int> CreatableProjectIds { get; set; } = new();
     public string AntiforgeryToken { get; set; } = string.Empty;
     public string? LoadError { get; set; }
 
@@ -81,6 +86,8 @@ public class MeetingPreparationModel : PageModel
                 .OrderBy(p => p.Name)
                 .Select(p => new ProjectOption { Id = p.Id, Name = p.Name })
                 .ToListAsync();
+
+            CreatableProjectIds = await GetCreatableProjectIdsAsync(user, AvailableProjects.Select(p => p.Id));
 
             // 编辑已有草稿
             if (DraftId > 0)
@@ -358,6 +365,28 @@ public class MeetingPreparationModel : PageModel
         return await _context.Project.AsNoTracking()
             .AnyAsync(p => ids.Contains(p.Id) && !p.IsDeleted && (p.LeaderUserId == user.Id
                 || _context.ProjectUsers.Any(pu => pu.ProjectId == p.Id && pu.UserId == user.Id && pu.ProjectRole == (int)ProjectRole.Admin)));
+    }
+
+    /// <summary>
+    /// 用户可新建任务的项目集合，口径与任务编辑页 CanEditTaskAsync 的新建分支一致：
+    /// 系统管理员可建全部项目；其他用户为项目负责人或项目成员（普通成员也可新建任务）。
+    /// </summary>
+    private async Task<HashSet<int>> GetCreatableProjectIdsAsync(ApplicationUser user, IEnumerable<int> projectIds)
+    {
+        var ids = projectIds.Distinct().ToList();
+        if (ids.Count == 0) return new HashSet<int>();
+        if (user.Role == UserRole.systemAdmin) return ids.ToHashSet();
+
+        var leaderIds = await _context.Project.AsNoTracking()
+            .Where(p => ids.Contains(p.Id) && !p.IsDeleted && p.LeaderUserId == user.Id)
+            .Select(p => p.Id)
+            .ToListAsync();
+        var memberIds = await _context.ProjectUsers.AsNoTracking()
+            .Where(pu => ids.Contains(pu.ProjectId) && pu.UserId == user.Id)
+            .Select(pu => pu.ProjectId)
+            .ToListAsync();
+
+        return leaderIds.Concat(memberIds).ToHashSet();
     }
 
     /// <summary>所选项目的全部人工成员显示名（含项目负责人），供责任人筛选项使用</summary>

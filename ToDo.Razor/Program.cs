@@ -150,6 +150,7 @@ builder.Services.AddScoped<ITencentMeetingLocalCliService>(sp =>
         // tmeet 本地CLI模式
         return new TencentMeetingLocalCliService(
             sp.GetRequiredService<IOptions<MeetingCliOptions>>(),
+            sp.GetRequiredService<IHostEnvironment>(),
             sp.GetRequiredService<ILogger<TencentMeetingLocalCliService>>());
     }
     else
@@ -159,6 +160,8 @@ builder.Services.AddScoped<ITencentMeetingLocalCliService>(sp =>
         return new TencentMeetingMcpService(
             httpClient,
             sp.GetRequiredService<IOptions<TencentMeetingOptions>>(),
+            sp.GetRequiredService<IHostEnvironment>(),
+            sp.GetRequiredService<IOptions<MeetingCliOptions>>(),
             sp.GetRequiredService<ILogger<TencentMeetingMcpService>>());
     }
 });

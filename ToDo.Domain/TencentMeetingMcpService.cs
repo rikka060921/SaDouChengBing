@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using ToDo.Domain.Dto;
 using ToDo.Domain.Options;
 
@@ -23,17 +24,22 @@ public class TencentMeetingMcpService : ITencentMeetingLocalCliService
     private readonly TencentMeetingOptions _meetingOptions;
     private readonly ILogger<TencentMeetingMcpService> _logger;
     private readonly string _mcpToken;
+    private readonly string _cacheDir;
     private const string MCP_GATEWAY = "https://mcp.meeting.tencent.com/mcp/wemeet-open/v1";
 
     public TencentMeetingMcpService(
         HttpClient httpClient,
         IOptions<TencentMeetingOptions> meetingOptions,
+        IHostEnvironment environment,
+        IOptions<MeetingCliOptions> cliOptions,
         ILogger<TencentMeetingMcpService> logger)
     {
         _httpClient = httpClient;
         _meetingOptions = meetingOptions.Value;
         _logger = logger;
         _mcpToken = Environment.GetEnvironmentVariable("TENCENT_MEETING_TOKEN") ?? string.Empty;
+        // 与本地 CLI 模式共用同一份缓存目录，效能评估读取历史会议时不受接入方式影响
+        _cacheDir = Path.Combine(environment.ContentRootPath, cliOptions.Value.MeetingCacheRoot);
 
         _httpClient.Timeout = TimeSpan.FromSeconds(30);
 
@@ -313,6 +319,69 @@ public class TencentMeetingMcpService : ITencentMeetingLocalCliService
             }
         }
         return 0;
+    }
+
+    /// <summary>
+    /// 只读取本地缓存的每日会议列表（不发起网络请求），用于补齐尚未导入会议纪要的会议场次。
+    /// 传空日期表示读取全部已缓存日期。
+    /// </summary>
+    public async Task<List<TencentMeetDailyItem>> ReadCachedDailyMeetListsAsync(DateTime? startDate, DateTime? endDateInclusive)
+    {
+        if (!Directory.Exists(_cacheDir)) return new List<TencentMeetDailyItem>();
+
+        var files = new List<string>();
+        if (startDate.HasValue && endDateInclusive.HasValue)
+        {
+            var start = startDate.Value.Date;
+            var end = endDateInclusive.Value.Date;
+            for (var date = start; date <= end; date = date.AddDays(1))
+            {
+                var file = Path.Combine(_cacheDir, $"daily_list_{date:yyyy-MM-dd}.json");
+                if (File.Exists(file)) files.Add(file);
+            }
+        }
+        else
+        {
+            files.AddRange(Directory.GetFiles(_cacheDir, "daily_list_*.json"));
+        }
+
+        var meetings = new List<TencentMeetDailyItem>();
+        foreach (var file in files)
+        {
+            try
+            {
+                var json = await File.ReadAllTextAsync(file);
+                var items = JsonSerializer.Deserialize<List<TencentMeetDailyItem>>(json);
+                if (items != null) meetings.AddRange(items);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException)
+            {
+                _logger.LogWarning(ex, "Failed to read cached Tencent meeting list {File}", file);
+            }
+        }
+
+        return meetings;
+    }
+
+    /// <summary>
+    /// 只读取本地缓存的单场转写文本（不发起网络请求），用于补充未导入纪要会议的参会依据。
+    /// </summary>
+    public async Task<TencentMeetTranscriptResult?> ReadCachedTranscriptAsync(string recordFileId)
+    {
+        if (string.IsNullOrWhiteSpace(recordFileId)) return null;
+        var file = Path.Combine(_cacheDir, $"transcript_{recordFileId}.json");
+        if (!File.Exists(file)) return null;
+
+        try
+        {
+            var json = await File.ReadAllTextAsync(file);
+            return JsonSerializer.Deserialize<TencentMeetTranscriptResult>(json);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            _logger.LogWarning(ex, "Failed to read cached Tencent transcript {RecordFileId}", recordFileId);
+            return null;
+        }
     }
     #endregion
 

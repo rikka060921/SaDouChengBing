@@ -116,6 +116,8 @@
                         @foreach (var item in Model.SummaryHistoryList)
                         {
                             var isCurrent = item.SummaryDate.Date == Model.SelectDate.Date;
+                            var edited = Model.CanGenerateForCurrentUser && item.EditedSummary != null;
+                            var preview = edited ? item.EditedSummary! : item.TotalSummary;
                             <tr style="@(isCurrent ? "background-color:#e8f0fe;" : null)">
                                 <td class="fw-semibold">
                                     @if (isCurrent)
@@ -159,17 +161,18 @@
                                     {
                                         <span class="badge bg-success">手动触发 AI</span>
                                     }
-                                    @if (item.Id > 0 && Model.ManualDates.Contains(item.SummaryDate.Date)) { <span class="badge bg-warning text-dark">含人工校订</span> }
+                                    @if (edited) { <span class="badge bg-warning text-dark">正文已修订</span> }
+                                    @if (item.Id > 0 && Model.ManualDates.Contains(item.SummaryDate.Date)) { <span class="badge bg-warning text-dark">含人工补录</span> }
                                 </td>
                                 <td class="text-muted small">@item.CreateTime.ToString("yyyy-MM-dd HH:mm")</td>
-                                <td class="small text-muted" title="@item.TotalSummary">
-                                    @if (!string.IsNullOrEmpty(item.TotalSummary) && item.TotalSummary.Length > 60)
+                                <td class="small text-muted">
+                                    @if (!string.IsNullOrEmpty(preview) && preview.Length > 60)
                                     {
-                                        @item.TotalSummary.Substring(0, 60)<text>…</text>
+                                        @preview.Substring(0, 60)<text>…</text>
                                     }
                                     else
                                     {
-                                        @item.TotalSummary
+                                        @preview
                                     }
                                 </td>
                                 <td>

@@ -1,0 +1,235 @@
+@page
+@model ToDo.Razor.Pages.Effectiveness.AgentTokenModel
+@using System.Text.Json
+@{
+	ViewData["Title"] = "Token 消耗分析";
+}
+<link rel="stylesheet" href="~/css/effectiveness.css" asp-append-version="true" />
+
+<partial name="_EffectivenessFilter" model="Model" />
+
+<style>
+	.agent-token-kpis {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 12px;
+		margin-bottom: 18px;
+	}
+
+	.agent-token-kpi {
+		border: 1px solid #dbe2e9;
+		background: #fff;
+		padding: 12px 14px;
+		border-radius: 6px;
+	}
+
+		.agent-token-kpi .k {
+			font-size: 12px;
+			color: #5c6b7a;
+		}
+
+		.agent-token-kpi .v {
+			font-size: 28px;
+			font-weight: 700;
+			font-variant-numeric: tabular-nums;
+			letter-spacing: -.5px;
+			margin-top: 2px;
+			color: #16222e;
+		}
+
+			.agent-token-kpi .v small {
+				font-size: 13px;
+				font-weight: 400;
+				color: #5c6b7a;
+				margin-left: 4px;
+			}
+
+		.agent-token-kpi .d {
+			font-size: 12px;
+			margin-top: 4px;
+			color: #2e7d5b;
+		}
+
+			.agent-token-kpi .d.down {
+				color: #b4432f;
+			}
+
+	.agent-token-cards {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 14px;
+		margin-bottom: 14px;
+	}
+
+	.agent-token-card {
+		border: 1px solid #dbe2e9;
+		background: #fff;
+		min-width: 0;
+		border-radius: 6px;
+		overflow: hidden;
+	}
+
+		.agent-token-card .cap {
+			display: flex;
+			justify-content: space-between;
+			align-items: baseline;
+			padding: 10px 14px 0;
+		}
+
+			.agent-token-card .cap b {
+				font-size: 14px;
+			}
+
+			.agent-token-card .cap span {
+				font-size: 11px;
+				color: #5c6b7a;
+			}
+
+	.agent-token-chart {
+		width: 100%;
+		height: 340px;
+	}
+
+	.agent-token-note {
+		margin-top: 12px;
+		padding: 10px 14px;
+		border: 1px dashed #d9c2a7;
+		background: #fdfaf5;
+		color: #8a6d3b;
+		font-size: 12px;
+		border-radius: 4px;
+		line-height: 1.6;
+	}
+
+	@@media (max-width: 900px) {
+		.agent-token-kpis {
+			grid-template-columns: 1fr;
+		}
+
+		.agent-token-cards {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>
+
+
+<div class="agent-token-kpis">
+    <div class="agent-token-kpi">
+        <div class="k">已记录 Token</div>
+        <div class="v">@(Model.TotalTokens?.ToString("N0") ?? "—")</div>
+        <div class="d">输入 @(Model.TotalInputTokens?.ToString("N0") ?? "—") · 输出 @(Model.TotalOutputTokens?.ToString("N0") ?? "—")</div>
+        <div class="small text-muted">@Model.CompleteSamples / @Model.SessionCount 个会话有输入和输出记录</div>
+    </div>
+    <div class="agent-token-kpi">
+        <div class="k">估算费用</div>
+        <div class="v">@(Model.EstimatedCost?.ToString("N6") ?? "—")</div>
+        <div class="d">已计价 @Model.CostSamples / @Model.SessionCount 个会话</div>
+        <div class="small text-muted">按生成时配置的单价估算，不等同于账单</div>
+    </div>
+    <div class="agent-token-kpi">
+        <div class="k">输入缓存命中率</div>
+        <div class="v">@(Model.CoveredInput > 0 ? $"{100d * Model.Cached / Model.CoveredInput:0.0}%" : "—")</div>
+        <div class="d">命中 @(Model.Cached?.ToString("N0") ?? "—") · 未命中 @((Model.CoveredInput - Model.Cached)?.ToString("N0") ?? "—")</div>
+        <div class="small text-muted">只计算接口返回缓存用量的调用</div>
+    </div>
+</div>
+@if (Model.SessionCount == 0)
+{
+    <p class="text-muted">所选范围内没有数字员工会话。可切换项目或扩大日期范围。</p>
+}
+else if (Model.CostSamples < Model.SessionCount || Model.CompleteSamples < Model.SessionCount)
+{
+    <p class="text-muted small">部分记录没有用量或费用，只合计已记录的数据。“—”不是零费用。请管理员检查模型用量返回及输入、输出单价。</p>
+}
+
+<div class="agent-token-cards">
+	<div class="agent-token-card">
+		<div class="cap"><b>Token 消耗趋势</b><span>按会话开始日期分组 · 区间起日</span></div>
+		<div id="tokenTrendChart" class="agent-token-chart"></div>
+	</div>
+	<div class="agent-token-card">
+		<div class="cap"><b>消耗大户排行</b><span>按总 Token 降序 · 前 6</span></div>
+		<div id="tokenRankingChart" class="agent-token-chart"></div>
+	</div>
+</div>
+
+<section class="agent-token-card mt-3">
+    <div class="cap"><b>数字员工与模型</b><span>多轮会话归入最后记录的模型</span></div>
+    <div class="table-responsive">
+        <table class="table align-middle text-nowrap mb-0">
+            <thead><tr><th>数字员工</th><th>模型</th><th>会话数</th><th>输入 Token</th><th>输出 Token</th><th>估算费用</th><th>已计价会话</th></tr></thead>
+            <tbody>
+            @foreach (var row in Model.Rows)
+            {
+                <tr><td>@row.Name</td><td>@row.Model</td><td>@row.Sessions</td>
+                <td>@(row.Input?.ToString("N0") ?? "—")</td><td>@(row.Output?.ToString("N0") ?? "—")</td>
+                <td>@(row.Cost?.ToString("N6") ?? "—")</td><td>@row.Priced / @row.Sessions</td></tr>
+            }
+            </tbody>
+        </table>
+    </div>
+</section>
+@section Scripts {
+	<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+	<script>
+		const trendDays = @Html.Raw(JsonSerializer.Serialize(Model.TrendDays));
+		const trendInputTokens = @Html.Raw(JsonSerializer.Serialize(Model.TrendInputTokens));
+		const trendOutputTokens = @Html.Raw(JsonSerializer.Serialize(Model.TrendOutputTokens));
+
+		const agentNames = @Html.Raw(JsonSerializer.Serialize(Model.AgentNames));
+		const agentTokens = @Html.Raw(JsonSerializer.Serialize(Model.AgentTokens));
+
+		const C = { ink: '#16222e', muted: '#5c6b7a', line: '#dbe2e9', primary: '#1f5c8b', soft: '#7fa6c3', grid: '#eef2f5' };
+		const AX = {
+			axisLine: { lineStyle: { color: C.line } },
+			axisTick: { show: false },
+			axisLabel: { color: C.muted, fontSize: 11 },
+			splitLine: { lineStyle: { color: C.grid } }
+		};
+
+		function mk(id, opt) {
+			const el = document.getElementById(id);
+			if (!el) return;
+			if (!window.echarts) { el.textContent = '图表组件未加载，请检查网络后刷新。'; return; }
+			const ch = echarts.init(el);
+			ch.setOption(opt);
+			window.addEventListener('resize', () => ch.resize());
+		}
+
+		// 1. 趋势图
+		if (trendDays.length) {
+			mk('tokenTrendChart', {
+				grid: { left: 56, right: 24, top: 34, bottom: 28 },
+				tooltip: { renderMode: 'richText', trigger: 'axis', confine: true },
+				legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: C.muted, fontSize: 11 } },
+				xAxis: { type: 'category', boundaryGap: false, data: trendDays, ...AX, splitLine: { show: false } },
+				yAxis: { type: 'value', name: 'Token', nameTextStyle: { color: C.muted, fontSize: 11 }, ...AX, axisLabel: { color: C.muted, fontSize: 11, formatter: v => (v / 1000) + 'k' } },
+				series: [
+					{ name: '输入 Token', type: 'line', stack: 'total', smooth: true, symbol: 'none', lineStyle: { width: 1.5, color: C.primary }, areaStyle: { color: 'rgba(31,92,139,.75)' }, data: trendInputTokens },
+					{ name: '输出 Token', type: 'line', stack: 'total', smooth: true, symbol: 'none', lineStyle: { width: 1.5, color: C.soft }, areaStyle: { color: 'rgba(127,166,195,.55)' }, data: trendOutputTokens }
+				]
+			});
+		} else {
+			mk('tokenTrendChart', { graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '暂无趋势数据', fill: '#6b7b8c', fontSize: 13 } }, xAxis: { show: false }, yAxis: { show: false }, series: [] });
+		}
+
+		// 2. 排行图
+		if (agentNames.length) {
+			mk('tokenRankingChart', {
+				grid: { left: 96, right: 64, top: 12, bottom: 26 },
+				tooltip: { renderMode: 'richText', trigger: 'axis', confine: true, formatter: p => p[0].name + '：' + p[0].value.toLocaleString() + ' Token' },
+				xAxis: { type: 'value', ...AX, splitLine: { show: false }, axisLabel: { color: C.muted, fontSize: 11, formatter: v => (v / 1000) + 'k' } },
+				yAxis: { type: 'category', inverse: true, data: agentNames, ...AX, splitLine: { show: false } },
+				series: [{
+					type: 'bar',
+					barWidth: 14,
+					label: { show: true, position: 'right', color: C.ink, fontSize: 11, formatter: p => (p.value / 1000).toFixed(1) + 'k' },
+					itemStyle: { color: p => p.dataIndex < 2 ? C.primary : '#9fb6c8' },
+					data: agentTokens
+				}]
+			});
+		} else {
+			mk('tokenRankingChart', { graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '暂无消耗数据', fill: '#6b7b8c', fontSize: 13 } }, xAxis: { show: false }, yAxis: { show: false }, series: [] });
+		}
+	</script>
+}

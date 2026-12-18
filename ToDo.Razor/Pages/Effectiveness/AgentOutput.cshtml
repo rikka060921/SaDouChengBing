@@ -1,0 +1,304 @@
+@page
+@model ToDo.Razor.Pages.Effectiveness.AgentOutputModel
+@using System.Text.Json
+@{
+	ViewData["Title"] = "产出物统计";
+}
+<link rel="stylesheet" href="~/css/effectiveness.css" asp-append-version="true" />
+
+<partial name="_EffectivenessFilter" model="Model" />
+
+<style>
+	.output-kpis {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 12px;
+		margin-bottom: 18px;
+	}
+
+	.output-kpi {
+		border: 1px solid #dbe2e9;
+		background: #fff;
+		padding: 12px 14px;
+		border-radius: 6px;
+	}
+
+		.output-kpi .k {
+			font-size: 12px;
+			color: #5c6b7a;
+		}
+
+		.output-kpi .v {
+			font-size: 28px;
+			font-weight: 700;
+			font-variant-numeric: tabular-nums;
+			letter-spacing: -.5px;
+			margin-top: 2px;
+			color: #16222e;
+		}
+
+			.output-kpi .v small {
+				font-size: 13px;
+				font-weight: 400;
+				color: #5c6b7a;
+				margin-left: 4px;
+			}
+
+		.output-kpi .d {
+			font-size: 12px;
+			margin-top: 4px;
+			color: #2e7d5b;
+		}
+
+			.output-kpi .d.down {
+				color: #b4432f;
+			}
+
+	.output-cards {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 14px;
+		margin-bottom: 14px;
+	}
+
+	.output-card {
+		border: 1px solid #dbe2e9;
+		background: #fff;
+		min-width: 0;
+		border-radius: 6px;
+		overflow: hidden;
+	}
+
+		.output-card .cap {
+			display: flex;
+			justify-content: space-between;
+			align-items: baseline;
+			padding: 10px 14px 0;
+		}
+
+			.output-card .cap b {
+				font-size: 14px;
+			}
+
+			.output-card .cap span {
+				font-size: 11px;
+				color: #5c6b7a;
+			}
+
+	.output-chart {
+		width: 100%;
+		height: 340px;
+	}
+
+	.output-table-wrap {
+		overflow-x: auto;
+	}
+
+	.output-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12.5px;
+		table-layout: fixed;
+	}
+
+		.output-table th, .output-table td {
+			border-bottom: 1px solid #dbe2e9;
+			padding: 8px 10px;
+			text-align: left;
+			vertical-align: middle;
+		}
+
+		.output-table th {
+			background: #f4f7fa;
+			color: #33475a;
+			font-weight: 700;
+		}
+
+		.output-table td.num {
+			text-align: right;
+			font-variant-numeric: tabular-nums;
+		}
+
+	.output-badge {
+		display: inline-block;
+		font-size: 11px;
+		padding: 1px 7px;
+		border: 1px solid #dbe2e9;
+		background: #f3f6f9;
+		border-radius: 3px;
+	}
+
+		.output-badge.ok {
+			color: #2e7d5b;
+			border-color: #cfe4d9;
+			background: #f0f8f4;
+		}
+
+		.output-badge.warn {
+			color: #b8892b;
+			border-color: #efe1c6;
+			background: #fdf7ec;
+		}
+
+		.output-badge.bad {
+			color: #b4432f;
+			border-color: #ecd3ce;
+			background: #fbf1ee;
+		}
+
+	.output-note {
+		margin-top: 12px;
+		padding: 10px 14px;
+		border: 1px dashed #d9c2a7;
+		background: #fdfaf5;
+		color: #8a6d3b;
+		font-size: 12px;
+		border-radius: 4px;
+		line-height: 1.6;
+	}
+
+	@@media (max-width: 900px) {
+		.output-kpis {
+			grid-template-columns: 1fr;
+		}
+
+		.output-cards {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>
+
+
+<div class="output-kpis">
+	<div class="output-kpi">
+		<div class="k">交付总数</div>
+		<div class="v">@Model.TotalFiles<small>份</small></div>
+		<div class="d">所选区间内的交付产出总量</div>
+	</div>
+	<div class="output-kpi">
+		<div class="k">交付正文字符数</div>
+		<div class="v">@Model.Characters.ToString("N0")</div>
+		<div class="d">仅统计交付摘要，不含附件</div>
+	</div>
+	<div class="output-kpi">
+		<div class="k">平均采纳率</div>
+		<div class="v">@(Model.AverageAcceptanceRate.HasValue ? $"{Model.AverageAcceptanceRate}%" : "—")</div>
+		<div class="d">通过数 ÷ 已有验收结论数</div>
+	</div>
+	<div class="output-kpi">
+		<div class="k">待复核产出</div>
+		<div class="v">@Model.PendingReviewCount<small>份</small></div>
+		<div class="d @(Model.PendingReviewCount > 0 ? "down" : "")">超过 48 小时：@Model.OverdueCount 份</div>
+	</div>
+</div>
+
+<!-- 图表区域 -->
+<div class="output-cards">
+	<div class="output-card">
+		<div class="cap"><b>产出量 × 采纳率散点图</b><span>气泡大小表示摘要字符数</span></div>
+		<div id="outputScatter" class="output-chart"></div>
+	</div>
+	<div class="output-card">
+		<div class="cap"><b>采纳率趋势</b><span>按交付日期分段 · 区间起日</span></div>
+		<div id="outputTrend" class="output-chart"></div>
+	</div>
+</div>
+
+<!-- 明细表 -->
+<div class="output-card" style="margin-top:14px">
+	<div class="cap"><b>产出明细（按采纳率升序）</b><span>无验收结论显示“—”</span></div>
+	<div class="output-table-wrap">
+		<table class="output-table">
+			<thead>
+				<tr>
+					<th style="width:24%">数字员工</th>
+					<th style="width:14%">交付数</th>
+					<th style="width:16%">摘要字符数</th>
+					<th style="width:14%">采纳率</th>
+					<th style="width:16%">待复核</th>
+					<th>超 48 小时</th>
+				</tr>
+			</thead>
+			<tbody>
+				@foreach (var row in Model.OutputRows)
+				{
+					<tr>
+						<td>@row.AgentName</td>
+						<td class="num">@row.Files</td>
+						<td class="num">@row.Characters</td>
+						<td class="num">@(row.AcceptanceRate.HasValue ? $"{row.AcceptanceRate}%" : "—")</td>
+						<td class="num">@row.Pending</td>
+						<td>@row.Overdue</td>
+					</tr>
+				}
+				@if (Model.OutputRows.Count == 0)
+				{
+					<tr><td colspan="6" class="text-center text-muted">所选范围内没有产出记录</td></tr>
+				}
+			</tbody>
+		</table>
+	</div>
+</div>
+
+@section Scripts {
+	<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+	<script>
+		const scatterData = @Html.Raw(JsonSerializer.Serialize(Model.ScatterData));
+		const trendWeeks = @Html.Raw(JsonSerializer.Serialize(Model.TrendWeeks));
+		const trendAcceptanceRates = @Html.Raw(JsonSerializer.Serialize(Model.TrendAcceptanceRates));
+		const trendReviewCounts = @Html.Raw(JsonSerializer.Serialize(Model.TrendReviewCounts));
+
+		const C = { ink: '#16222e', muted: '#5c6b7a', line: '#dbe2e9', primary: '#1f5c8b', soft: '#7fa6c3', warn: '#b8892b', bad: '#b4432f', ok: '#2e7d5b', grid: '#eef2f5' };
+		const AX = {
+			axisLine: { lineStyle: { color: C.line } },
+			axisTick: { show: false },
+			axisLabel: { color: C.muted, fontSize: 11 },
+			splitLine: { lineStyle: { color: C.grid } }
+		};
+
+		function mk(id, opt) {
+			const el = document.getElementById(id);
+			if (!el) return;
+			if (!window.echarts) { el.textContent = '图表组件未加载，请检查网络后刷新。'; return; }
+			const ch = echarts.init(el);
+			ch.setOption(opt);
+			window.addEventListener('resize', () => ch.resize());
+		}
+
+		// 1. 散点图
+		if (scatterData.length) {
+			mk('outputScatter', {
+				grid: { left: 56, right: 30, top: 16, bottom: 36 },
+				tooltip: { renderMode: 'richText', confine: true, formatter: p => p.data.name + ' · 交付 ' + p.data.value[0] + ' 份 · 采纳率 ' + p.data.value[1] + '%' },
+				xAxis: { type: 'value', name: '交付数（份）', nameLocation: 'middle', nameGap: 26, ...AX },
+				yAxis: { type: 'value', name: '采纳率（%）', min: 0, max: 100, ...AX, axisLabel: { color: C.muted, fontSize: 11, formatter: '{value}%' } },
+				series: [{
+					type: 'scatter',
+					symbolSize: v => Math.min(56, 10 + Math.sqrt(v[2]) / 3),
+					data: scatterData,
+					itemStyle: { color: p => p.data.value[1] < 60 ? C.bad : p.data.value[1] < 75 ? C.warn : C.primary, opacity: .85 },
+					label: { show: true, position: 'top', formatter: p => p.data.name, color: C.ink, fontSize: 11 }
+				}]
+			});
+		} else {
+			mk('outputScatter', { graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '暂无已验收的交付', fill: '#6b7b8c', fontSize: 13 } }, xAxis: { show: false }, yAxis: { show: false }, series: [] });
+		}
+
+		// 2. 趋势图
+		if (trendWeeks.length) {
+			mk('outputTrend', {
+				grid: { left: 44, right: 44, top: 32, bottom: 28 },
+				tooltip: { renderMode: 'richText', trigger: 'axis', confine: true },
+				legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: C.muted, fontSize: 11 } },
+				xAxis: { type: 'category', boundaryGap: false, data: trendWeeks, ...AX, splitLine: { show: false } },
+				yAxis: [{ type: 'value', min: 0, max: 100, ...AX, axisLabel: { formatter: '{value}%' } }, {type:'value', minInterval:1, ...AX}],
+				series: [
+					{ name: '采纳率', type: 'line', smooth: true, symbolSize: 5, lineStyle: { width: 2, color: C.primary }, itemStyle: { color: C.primary }, data: trendAcceptanceRates },
+					{ name: '复核量', yAxisIndex: 1, type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 1.5, color: C.soft, type: 'dotted' }, data: trendReviewCounts }
+				]
+			});
+		} else {
+			mk('outputTrend', { graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '暂无趋势数据', fill: '#6b7b8c', fontSize: 13 } }, xAxis: { show: false }, yAxis: { show: false }, series: [] });
+		}
+	</script>
+}

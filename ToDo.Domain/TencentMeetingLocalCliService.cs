@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
 using System.Text.Json;
 using ToDo.Domain.Dto;
@@ -21,11 +22,13 @@ public class TencentMeetingLocalCliService : ITencentMeetingLocalCliService
 
     public TencentMeetingLocalCliService(
         IOptions<MeetingCliOptions> options,
+        IHostEnvironment environment,
         ILogger<TencentMeetingLocalCliService> logger)
     {
         _options = options.Value;
         _logger = logger;
-        _cacheDir = Path.Combine(Directory.GetCurrentDirectory(), _options.MeetingCacheRoot);
+        // 固定以应用内容根目录（ToDo.Razor）为基准，避免 IIS Express / 直接运行 exe 时缓存分裂到 bin 输出目录
+        _cacheDir = Path.Combine(environment.ContentRootPath, _options.MeetingCacheRoot);
         Directory.CreateDirectory(_cacheDir);
     }
 
@@ -340,6 +343,30 @@ public class TencentMeetingLocalCliService : ITencentMeetingLocalCliService
             return "";
         }
     }
+
+    /// <summary>从 list-ended 返回的会议项中直接提取录制文件ID。</summary>
+    private static string ExtractRecordFileId(JsonElement meetingItem)
+    {
+        if (!meetingItem.TryGetProperty("records", out var recordsEl) || recordsEl.ValueKind != JsonValueKind.Array)
+            return string.Empty;
+
+        var fallback = string.Empty;
+        foreach (var record in recordsEl.EnumerateArray())
+        {
+            if (!record.TryGetProperty("record_file_id", out var idEl))
+                continue;
+            var id = idEl.GetString();
+            if (string.IsNullOrEmpty(id))
+                continue;
+            // 优先取可查看的录制文件
+            var permission = record.TryGetProperty("permission_status", out var pEl) ? pEl.GetString() : null;
+            if (string.Equals(permission, "can_view", StringComparison.OrdinalIgnoreCase))
+                return id;
+            if (string.IsNullOrEmpty(fallback))
+                fallback = id;
+        }
+        return fallback;
+    }
     #endregion
 
     #region 查询当日会议列表（支持降级到本地缓存）
@@ -379,48 +406,58 @@ public class TencentMeetingLocalCliService : ITencentMeetingLocalCliService
                 || !responseData.TryGetProperty("meeting_info_list", out var responseMeetings)
                 || responseMeetings.ValueKind != JsonValueKind.Array)
                 return cachedList ?? new List<TencentMeetDailyItem>();
-            var list = new List<TencentMeetDailyItem>();
+            // 错误响应有时也携带空数组，不能据此清空已知会议。
+            if ((doc.RootElement.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                || (doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null
+                    && error.ToString() is not ("" or "0"))
+                || (doc.RootElement.TryGetProperty("errcode", out var code) && code.ToString() != "0"))
+                return cachedList ?? [];
 
-            if (doc.RootElement.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object)
+            if (responseMeetings.GetArrayLength() == 0)
             {
-                if (dataEl.TryGetProperty("meeting_info_list", out var meetingsEl) && meetingsEl.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var item in meetingsEl.EnumerateArray())
-                    {
-                        var meetingId = item.TryGetProperty("meeting_id", out var idEl) ? idEl.GetString() : "";
-                        var subject = item.TryGetProperty("subject", out var subjectEl) ? subjectEl.GetString() ?? "未命名会议" : "未命名会议";
-                        var meetingCode = item.TryGetProperty("meeting_code", out var codeEl) ? codeEl.GetString() ?? string.Empty : string.Empty;
-                        var startTimeStr = item.TryGetProperty("start_time", out var startEl) ? startEl.GetString() : "";
-                        var endTimeStr = item.TryGetProperty("end_time", out var endEl) ? endEl.GetString() : "";
-
-                        if (string.IsNullOrEmpty(meetingId))
-                            continue;
-
-                        var recordFileId = await GetRecordFileIdAsync(meetingId);
-
-                        DateTime.TryParse(startTimeStr, out var startDt);
-                        DateTime.TryParse(endTimeStr, out var endDt);
-                        var duration = (int)(endDt - startDt).TotalMinutes;
-                        if (duration < 0) duration = 0;
-
-                        list.Add(new TencentMeetDailyItem
-                        {
-                            RecordFileId = recordFileId,
-                            Subject = subject,
-                            MeetingCode = meetingCode,
-                            StartTimeShort = startDt.ToString("HH:mm"),
-                            DurationMinute = duration,
-                            HasTranscript = !string.IsNullOrEmpty(recordFileId),
-                            StartTime = startDt
-                        });
-                    }
-                }
+                await CacheDailyListAsync(meetDate, []);
+                return [];
             }
 
-            var result = list.Where(x => !string.IsNullOrEmpty(x.RecordFileId)).OrderBy(x => x.StartTime).ToList();
+            var list = new List<TencentMeetDailyItem>();
+            foreach (var item in responseMeetings.EnumerateArray())
+            {
+                var meetingId = item.TryGetProperty("meeting_id", out var idEl) ? idEl.GetString() : "";
+                var subject = item.TryGetProperty("subject", out var subjectEl) ? subjectEl.GetString() ?? "未命名会议" : "未命名会议";
+                var meetingCode = item.TryGetProperty("meeting_code", out var codeEl) ? codeEl.GetString() ?? string.Empty : string.Empty;
+                var startTimeStr = item.TryGetProperty("start_time", out var startEl) ? startEl.GetString() : "";
+                var endTimeStr = item.TryGetProperty("end_time", out var endEl) ? endEl.GetString() : "";
 
-            // 缓存到本地
-            await CacheDailyListAsync(meetDate, result);
+                if (string.IsNullOrWhiteSpace(meetingId))
+                    return cachedList ?? [];
+
+                // 列表接口已返回录制文件ID，优先直接使用，避免受录制查询时间窗口限制
+                var recordFileId = ExtractRecordFileId(item);
+                if (string.IsNullOrEmpty(recordFileId))
+                    recordFileId = await GetRecordFileIdAsync(meetingId);
+
+                DateTime.TryParse(startTimeStr, out var startDt);
+                DateTime.TryParse(endTimeStr, out var endDt);
+                var duration = (int)(endDt - startDt).TotalMinutes;
+                if (duration < 0) duration = 0;
+
+                list.Add(new TencentMeetDailyItem
+                {
+                    RecordFileId = recordFileId,
+                    Subject = subject,
+                    MeetingCode = meetingCode,
+                    StartTimeShort = startDt.ToString("HH:mm"),
+                    DurationMinute = duration,
+                    HasTranscript = !string.IsNullOrEmpty(recordFileId),
+                    StartTime = startDt
+                });
+            }
+
+            var result = list.Where(x => !string.IsNullOrWhiteSpace(x.RecordFileId)).OrderBy(x => x.StartTime).ToList();
+
+            // 会议存在但暂未取到录制文件，不等于当天没有会议。保留离线缓存。
+            if (result.Count > 0)
+                await CacheDailyListAsync(meetDate, result);
 
             _logger.LogDebug("Parsed {MeetingCount} Tencent meetings; {RecordCount} have recordings", list.Count, result.Count);
             return result;
@@ -431,6 +468,49 @@ public class TencentMeetingLocalCliService : ITencentMeetingLocalCliService
             return cachedList ?? new List<TencentMeetDailyItem>();
         }
     }
+
+    /// <summary>
+    /// 只读取本地缓存的每日会议列表，用于补齐尚未导入会议纪要的会议场次。
+    /// 缓存不全会导致漏计，但不会凭空造出不存在的会议。
+    /// </summary>
+    public async Task<List<TencentMeetDailyItem>> ReadCachedDailyMeetListsAsync(DateTime? startDate, DateTime? endDateInclusive)
+    {
+        var files = new List<string>();
+        if (startDate.HasValue && endDateInclusive.HasValue)
+        {
+            var start = startDate.Value.Date;
+            var end = endDateInclusive.Value.Date;
+            for (var date = start; date <= end; date = date.AddDays(1))
+            {
+                var file = Path.Combine(_cacheDir, $"daily_list_{date:yyyy-MM-dd}.json");
+                if (File.Exists(file)) files.Add(file);
+            }
+        }
+        else if (Directory.Exists(_cacheDir))
+        {
+            files.AddRange(Directory.GetFiles(_cacheDir, "daily_list_*.json"));
+        }
+
+        var meetings = new List<TencentMeetDailyItem>();
+        foreach (var file in files)
+        {
+            try
+            {
+                var json = await File.ReadAllTextAsync(file);
+                var items = JsonSerializer.Deserialize<List<TencentMeetDailyItem>>(json);
+                if (items != null) meetings.AddRange(items);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException)
+            {
+                _logger.LogWarning(ex, "Failed to read cached Tencent meeting list {File}", file);
+            }
+        }
+
+        return meetings;
+    }
+
+    public Task<TencentMeetTranscriptResult?> ReadCachedTranscriptAsync(string recordFileId) =>
+        GetCachedTranscriptAsync(recordFileId);
     #endregion
 
     #region 单场拉取转写并清洗文本（支持降级到本地缓存）

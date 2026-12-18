@@ -8,6 +8,18 @@ namespace ToDo.Test;
 public sealed class MigrationSafetyTests
 {
     [Fact]
+    public void PersonalDailyBodyUpgrade_OnlyAddsRevisionColumns()
+    {
+        using var context = MultiProjectContext();
+        var script = context.GetService<IMigrator>().GenerateScript("20261117203932_AddWorkReportProvenance",
+            "20261215231212_AddPersonalDailyBodyRevision");
+        Assert.Contains("ALTER TABLE `daily_work_summary` ADD `EditedSummary`", script);
+        Assert.Contains("ADD `EditSourceSummary`", script);
+        Assert.DoesNotContain("UPDATE `daily_work_summary`", script);
+        Assert.DoesNotContain("DROP ", script, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void WorkReportUpgrade_IsAdditiveAndDoesNotRewriteHistoricalReports()
     {
         using var context = MultiProjectContext();

@@ -1,0 +1,21 @@
+@page
+@model ToDo.Razor.Pages.DailySummary.EditModel
+@{ ViewData["Title"] = "编辑日报正文"; }
+
+<div class="container py-4" style="max-width: 940px">
+    <a asp-page="./Details" asp-route-selectDate="@Model.Summary.SummaryDate.ToString("yyyy-MM-dd")">← 返回日报详情</a>
+    <h1 class="h3 mt-3">编辑日报正文</h1>
+    <p class="text-muted">@Model.Summary.SummaryDate.ToString("yyyy年MM月dd日") · 保存后显示人工修订版，AI 原稿会保留。</p>
+    <form method="post">
+        <input asp-for="SummaryId" type="hidden" />
+        <input asp-for="ExpectedVersion" type="hidden" />
+        <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+        <label asp-for="ReportBody" class="form-label">日报正文</label>
+        <textarea asp-for="ReportBody" rows="20" maxlength="@ToDo.Entities.DailySummary.DailyWorkSummary.MaximumEditableLength" class="form-control" required></textarea>
+        <button type="submit" class="btn btn-primary mt-3">保存日报</button>
+    </form>
+    <details class="mt-4">
+        <summary>查看 AI 原稿</summary>
+        <div class="mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere;">@(Model.Summary.EditSourceSummary ?? Model.Summary.TotalSummary)</div>
+    </details>
+</div>

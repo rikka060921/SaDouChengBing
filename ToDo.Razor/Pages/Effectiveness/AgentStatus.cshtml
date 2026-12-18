@@ -1,0 +1,297 @@
+@page
+@model ToDo.Razor.Pages.Effectiveness.AgentStatusModel
+@using System.Text.Json
+@using ToDo.Razor.Pages.Effectiveness
+@{
+	ViewData["Title"] = "执行状态";
+}
+<link rel="stylesheet" href="~/css/effectiveness.css" asp-append-version="true" />
+
+<partial name="_EffectivenessFilter" model="Model" />
+
+<style>
+	/* 页面专属样式 */
+	.agent-status-kpis {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 12px;
+		margin-bottom: 18px;
+	}
+
+	.agent-status-kpi {
+		border: 1px solid #dbe2e9;
+		background: #fff;
+		padding: 12px 14px;
+		border-radius: 6px;
+	}
+
+		.agent-status-kpi .k {
+			font-size: 12px;
+			color: #5c6b7a;
+		}
+
+		.agent-status-kpi .v {
+			font-size: 28px;
+			font-weight: 700;
+			font-variant-numeric: tabular-nums;
+			letter-spacing: -.5px;
+			margin-top: 2px;
+			color: #16222e;
+		}
+
+			.agent-status-kpi .v small {
+				font-size: 13px;
+				font-weight: 400;
+				color: #5c6b7a;
+				margin-left: 4px;
+			}
+
+		.agent-status-kpi .d {
+			font-size: 12px;
+			margin-top: 4px;
+			color: #2e7d5b;
+		}
+
+			.agent-status-kpi .d.down {
+				color: #b4432f;
+			}
+
+	.agent-status-cards {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 14px;
+		margin-bottom: 14px;
+	}
+
+	.agent-status-card {
+		border: 1px solid #dbe2e9;
+		background: #fff;
+		min-width: 0;
+		border-radius: 6px;
+		overflow: hidden;
+	}
+
+		.agent-status-card .cap {
+			display: flex;
+			justify-content: space-between;
+			align-items: baseline;
+			padding: 10px 14px 0;
+		}
+
+			.agent-status-card .cap b {
+				font-size: 14px;
+			}
+
+			.agent-status-card .cap span {
+				font-size: 11px;
+				color: #5c6b7a;
+			}
+
+	.agent-status-chart {
+		width: 100%;
+		height: 340px;
+	}
+
+	.agent-status-table-wrap {
+		overflow-x: auto;
+	}
+
+	.agent-status-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12.5px;
+		table-layout: fixed;
+	}
+
+		.agent-status-table th, .agent-status-table td {
+			border-bottom: 1px solid #dbe2e9;
+			padding: 8px 10px;
+			text-align: left;
+			vertical-align: middle;
+		}
+
+		.agent-status-table th {
+			background: #f4f7fa;
+			color: #33475a;
+			font-weight: 700;
+		}
+
+		.agent-status-table td.num {
+			text-align: right;
+			font-variant-numeric: tabular-nums;
+		}
+
+	.agent-status-badge {
+		display: inline-block;
+		font-size: 11px;
+		padding: 1px 7px;
+		border: 1px solid #dbe2e9;
+		background: #f3f6f9;
+		border-radius: 3px;
+	}
+
+		.agent-status-badge.bad {
+			color: #b4432f;
+			border-color: #ecd3ce;
+			background: #fbf1ee;
+		}
+
+		.agent-status-badge.warn {
+			color: #b8892b;
+			border-color: #efe1c6;
+			background: #fdf7ec;
+		}
+
+	.agent-status-note {
+		margin-top: 12px;
+		padding: 10px 14px;
+		border: 1px dashed #d9c2a7;
+		background: #fdfaf5;
+		color: #8a6d3b;
+		font-size: 12px;
+		border-radius: 4px;
+		line-height: 1.6;
+	}
+
+	@@media (max-width: 900px) {
+		.agent-status-kpis {
+			grid-template-columns: repeat(2, 1fr);
+		}
+
+		.agent-status-cards {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>
+
+
+<div class="agent-status-kpis">
+	<div class="agent-status-kpi">
+		<div class="k">入队总数</div>
+		<div class="v">@Model.TotalExecutions<small>次</small></div>
+		<div class="d">其中 @Model.Recovered 项重试后成功</div>
+	</div>
+	<div class="agent-status-kpi">
+		<div class="k">失败次数</div>
+		<div class="v">@Model.FailedCount<small>次</small></div>
+		<div class="d @(Model.FailedCount > 0 ? "down" : "")">最终执行失败</div>
+	</div>
+	<div class="agent-status-kpi">
+		<div class="k">超时次数</div>
+		<div class="v">@Model.TimeoutCount<small>次</small></div>
+		<div class="d @(Model.TimeoutCount > 0 ? "down" : "")">基于错误信息文本识别</div>
+	</div>
+</div>
+
+<!-- 图表区域 -->
+<div class="agent-status-cards">
+	<div class="agent-status-card">
+		<div class="cap"><b>执行结果构成 · 按数字员工</b><span>按记录数排序，前 6 名</span></div>
+		<div id="statusStackChart" class="agent-status-chart"></div>
+	</div>
+	<div class="agent-status-card">
+		<div class="cap"><b>失败原因占比（矩形树图）</b><span>面积越大失败越多；按错误类别归纳</span></div>
+		<div id="errorTreemapChart" class="agent-status-chart"></div>
+	</div>
+</div>
+
+<!-- 失败样本表 -->
+<div class="agent-status-card" style="margin-top:14px">
+	<div class="cap"><b>最近入队的执行记录</b><span>按时间倒序 · 最多 50 条</span></div>
+	<div class="agent-status-table-wrap">
+		<table class="agent-status-table">
+			<thead>
+				<tr>
+					<th style="width:12%">时间</th>
+					<th style="width:18%">数字员工</th>
+					<th style="width:16%">结果 / 原因</th>
+					<th style="width:10%">重试</th>
+					<th style="width:22%">任务</th>
+					<th>执行跨度</th><th>交付验收</th>
+				</tr>
+			</thead>
+			<tbody>
+				@foreach (var row in Model.RecentRuns)
+				{
+					<tr>
+						<td>@row.Created.ToString("MM-dd HH:mm")</td>
+                        <td>@row.Name</td>
+                        <td>@AgentStatusModel.StatusLabel(row)@if (row.Status == AgentWorkItemStatus.Failed) { <span> · @AgentStatusModel.Category(row.Error)</span> }</td>
+                        <td>@row.Retries</td><td>@(row.Title ?? "—")</td>
+                        <td>@(row.Seconds.HasValue ? $"{row.Seconds:0.##} 秒" : "—")</td>
+                        <td>@(row.Review switch {
+                            AgentDeliveryAcceptanceStatus.AutomaticallyAccepted => "自动通过",
+                            AgentDeliveryAcceptanceStatus.Accepted => "人工通过",
+                            AgentDeliveryAcceptanceStatus.Rejected => "已驳回",
+                            AgentDeliveryAcceptanceStatus.Superseded => "已替代",
+                            AgentDeliveryAcceptanceStatus.PendingReview => "待复核", _ => "—" })</td>
+					</tr>
+				}
+				@if (Model.RecentRuns.Count == 0)
+				{
+					<tr><td colspan="7" class="text-center text-muted">所选范围内没有执行记录</td></tr>
+				}
+			</tbody>
+		</table>
+	</div>
+</div>
+
+@section Scripts {
+	<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+	<script>
+		const agentNames = @Html.Raw(JsonSerializer.Serialize(Model.AgentNames));
+		const statusSeries = @Html.Raw(JsonSerializer.Serialize(Model.StatusSeries));
+		const errorReasonData = @Html.Raw(JsonSerializer.Serialize(Model.ErrorReasonData));
+
+		const C = { ink: '#16222e', muted: '#5c6b7a', line: '#dbe2e9', primary: '#1f5c8b', bad: '#b4432f', grid: '#eef2f5' };
+		const AX = {
+			axisLine: { lineStyle: { color: C.line } },
+			axisTick: { show: false },
+			axisLabel: { color: C.muted, fontSize: 11 },
+			splitLine: { lineStyle: { color: C.grid } }
+		};
+
+		function mk(id, opt) {
+			const el = document.getElementById(id);
+			if (!el) return;
+			if (!window.echarts) { el.textContent = '图表组件未加载，请检查网络后刷新。'; return; }
+			const ch = echarts.init(el);
+			ch.setOption(opt);
+			window.addEventListener('resize', () => ch.resize());
+		}
+
+		// 堆叠柱状图
+		if (agentNames.length) {
+			mk('statusStackChart', {
+				grid: { left: 52, right: 24, top: 64, bottom: 28 },
+				tooltip: { renderMode: 'richText', trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true },
+				legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: C.muted, fontSize: 11 } },
+				xAxis: { type: 'category', data: agentNames, ...AX, splitLine: { show: false } },
+				yAxis: { type: 'value', name: '次', nameTextStyle: { color: C.muted, fontSize: 11 }, ...AX },
+				series: statusSeries
+			});
+		} else {
+			mk('statusStackChart', { graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '暂无执行数据', fill: '#6b7b8c', fontSize: 13 } }, xAxis: { show: false }, yAxis: { show: false }, series: [] });
+		}
+
+		// 失败原因树图
+		if (errorReasonData.length) {
+			mk('errorTreemapChart', {
+				tooltip: { renderMode: 'richText', confine: true, formatter: p => p.name + '：' + p.value + ' 次' },
+				series: [{
+					type: 'treemap',
+					roam: false,
+					nodeClick: false,
+					breadcrumb: { show: false },
+					label: { show: true, fontSize: 12, color: '#fff' },
+					upperLabel: { show: false },
+					itemStyle: { borderColor: '#fff', borderWidth: 2, gapWidth: 2 },
+					levels: [{ itemStyle: { borderWidth: 0, gapWidth: 2 } }],
+					data: errorReasonData
+				}]
+			});
+		} else {
+			mk('errorTreemapChart', { graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '暂无失败数据', fill: '#6b7b8c', fontSize: 13 } }, xAxis: { show: false }, yAxis: { show: false }, series: [] });
+		}
+	</script>
+}

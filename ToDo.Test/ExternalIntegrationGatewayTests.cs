@@ -2,6 +2,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using ToDo.Context;
@@ -23,6 +25,8 @@ public sealed class ExternalIntegrationGatewayTests
             var service = new TencentMeetingMcpService(
                 new HttpClient(new StubHandler(_ => Json(HttpStatusCode.OK, "{}"))),
                 Options.Create(new TencentMeetingOptions()),
+                new FakeHostEnvironment { ContentRootPath = Path.GetTempPath() },
+                Options.Create(new MeetingCliOptions()),
                 NullLogger<TencentMeetingMcpService>.Instance);
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -153,9 +157,21 @@ public sealed class ExternalIntegrationGatewayTests
     private sealed class FakeLocalMeeting : ITencentMeetingLocalCliService
     {
         public Task<List<TencentMeetDailyItem>> QueryDailyMeetListAsync(DateTime meetDate) => Task.FromResult(new List<TencentMeetDailyItem>());
+        public Task<List<TencentMeetDailyItem>> ReadCachedDailyMeetListsAsync(DateTime? startDate, DateTime? endDateInclusive) =>
+            Task.FromResult(new List<TencentMeetDailyItem>());
+        public Task<TencentMeetTranscriptResult?> ReadCachedTranscriptAsync(string recordFileId) =>
+            Task.FromResult<TencentMeetTranscriptResult?>(null);
         public Task<TencentMeetTranscriptResult> FetchSingleMeetTranscriptAsync(string recordFileId, string? title = null) =>
             Task.FromResult(new TencentMeetTranscriptResult { RecordId = recordFileId, Title = title ?? recordFileId, CleanText = "转写", RawJson = "{}" });
         public Task<(string MergedCleanContent, string AllRawJson, string RecordIdsJoin)> BatchFetchAndMergeAsync(List<string> recordFileIds, Dictionary<string, string>? titleMap = null) =>
             Task.FromResult((string.Empty, string.Empty, string.Join(',', recordFileIds)));
+    }
+
+    private sealed class FakeHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Development";
+        public string ApplicationName { get; set; } = "ToDo.Test";
+        public string ContentRootPath { get; set; } = string.Empty;
+        public IFileProvider ContentRootFileProvider { get; set; } = null!;
     }
 }

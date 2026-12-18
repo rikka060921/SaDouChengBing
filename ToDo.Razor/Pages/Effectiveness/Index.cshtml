@@ -1,0 +1,97 @@
+@page
+@model ToDo.Razor.Pages.Effectiveness.IndexModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "效能评估总览";
+}
+<link rel="stylesheet" href="~/css/effectiveness.css" asp-append-version="true" />
+
+<partial name="_EffectivenessFilter" model="Model" />
+
+<div class="eff-kpis">
+    <div class="eff-kpi"><div class="k">任务完成率</div><div class="v">@Model.CompletionRate<small>%</small></div><div class="d">共 @Model.TotalTasks 项任务</div></div>
+    <div class="eff-kpi"><div class="k">按期完成率</div><div class="v">@(Model.OnTimeRate?.ToString() ?? "—")@(Model.OnTimeRate.HasValue ? "%" : "")</div><div class="d">仅统计有截止时间的已完成任务</div></div>
+    <div class="eff-kpi"><div class="k">任务平均处理时长</div><div class="v">@(Model.AverageDays?.ToString() ?? "—")@(Model.AverageDays.HasValue ? " 天" : "")</div><div class="d">从任务创建到完成</div></div>
+    <div class="eff-kpi"><div class="k">逾期未闭环</div><div class="v">@Model.OverdueTasks<small>项</small></div><div class="d">已超过截止时间且未完成</div></div>
+</div>
+
+<div class="eff-grid">
+    <section class="eff-card">
+        <div class="eff-card-head"><h2>任务状态分布</h2><span>@Model.ScopeLabel · @Model.TotalTasks 条 · 待审核与已逾期可重复</span></div>
+        @if (Model.TotalTasks == 0)
+        {
+            <div class="eff-ring"><div class="eff-empty">当前筛选范围内没有任务</div></div>
+        }
+        else
+        {
+            <div class="eff-ring">
+                <div id="statusRing" class="eff-ring-chart"></div>
+                <div class="eff-legend">
+                    @foreach (dynamic item in Model.StatusData)
+                    {
+                        <div class="eff-legend-row"><i style="background:@item.color"></i><span>@item.name</span><span class="n">@item.value</span><span class="p">@item.pct%</span></div>
+                    }
+                </div>
+            </div>
+        }
+    </section>
+    <section class="eff-card">
+        <div class="eff-card-head"><h2>任务完成趋势</h2><span>实际完成 vs 计划完成 · 按周</span></div>
+        <div id="completionTrend" class="eff-chart"></div>
+    </section>
+    <section class="eff-card">
+        <div class="eff-card-head"><h2>成员任务负载</h2><span>当前未完成任务 · 前 10 名</span></div>
+        <div id="memberLoad" class="eff-chart"></div>
+    </section>
+    <section class="eff-card">
+        <div class="eff-card-head"><h2>项目逾期率</h2><span>按截止时间取样 · 到期任务中的逾期占比</span></div>
+        <div id="projectOverdue" class="eff-chart"></div>
+    </section>
+</div>
+
+@section Scripts {
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script>
+const statusData = @Html.Raw(JsonSerializer.Serialize(Model.StatusData));
+const weekLabels = @Html.Raw(JsonSerializer.Serialize(Model.WeekLabels));
+const actualCompletions = @Html.Raw(JsonSerializer.Serialize(Model.ActualCompletions));
+const plannedCompletions = @Html.Raw(JsonSerializer.Serialize(Model.PlannedCompletions));
+const projectLabels = @Html.Raw(JsonSerializer.Serialize(Model.ProjectLabels));
+const projectOverdueRates = @Html.Raw(JsonSerializer.Serialize(Model.ProjectOverdueRates));
+const projectOverdueTexts = @Html.Raw(JsonSerializer.Serialize(Model.ProjectOverdueTexts));
+const memberNames = @Html.Raw(JsonSerializer.Serialize(Model.MemberNames));
+const memberLoads = @Html.Raw(JsonSerializer.Serialize(Model.MemberLoads));
+const axis = {axisLine:{lineStyle:{color:'#dbe2e9'}},axisTick:{show:false},axisLabel:{color:'#6b7b8c',fontSize:11},splitLine:{lineStyle:{color:'#eef2f5'}}};
+function makeChart(id, option) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const chart = echarts.init(el);
+    chart.setOption(option);
+    window.addEventListener('resize', () => chart.resize());
+}
+function emptyOption(text) {
+    return {graphic:{type:'text',left:'center',top:'middle',style:{text:text,fill:'#6b7b8c',fontSize:13}},xAxis:{show:false},yAxis:{show:false},series:[]};
+}
+makeChart('statusRing', {
+    tooltip:{trigger:'item',formatter:p=>`${p.name}：${p.value} 项（${p.data.pct}%）`},
+    graphic:[{type:'text',left:'center',top:'41%',style:{text:'@Model.TotalTasks',fontSize:30,fontWeight:'bold',fill:'#16202b',textAlign:'center'}},{type:'text',left:'center',top:'55%',style:{text:'任务总数',fontSize:12,fill:'#6b7b8c',textAlign:'center'}}],
+    series:[{type:'pie',radius:['57%','78%'],center:['50%','50%'],avoidLabelOverlap:true,label:{show:false},labelLine:{show:false},data:statusData.map(x=>({name:x.name,value:x.value,pct:x.pct,itemStyle:{color:x.color}}))}]
+});
+makeChart('completionTrend', weekLabels.length ? {
+    tooltip:{trigger:'axis'},legend:{data:['实际完成','计划完成'],right:10,top:4,textStyle:{color:'#6b7b8c',fontSize:11}},
+    grid:{left:45,right:20,top:42,bottom:38},xAxis:{type:'category',data:weekLabels,...axis},yAxis:{type:'value',minInterval:1,...axis},
+    series:[{name:'实际完成',type:'line',smooth:true,data:actualCompletions,lineStyle:{width:2,color:'#2f6bff'},itemStyle:{color:'#2f6bff'},areaStyle:{color:'rgba(47,107,255,.08)'}},{name:'计划完成',type:'line',smooth:true,symbol:'none',data:plannedCompletions,lineStyle:{width:1.5,color:'#c6742a',type:'dashed'},itemStyle:{color:'#c6742a'}}]
+} : emptyOption('暂无趋势数据'));
+makeChart('memberLoad', memberNames.length ? {
+    tooltip:{trigger:'axis',formatter:p=>`${p[0].name}：${p[0].value} 项未完成任务`},grid:{left:80,right:45,top:16,bottom:32},
+    xAxis:{type:'value',minInterval:1,...axis},yAxis:{type:'category',inverse:true,data:memberNames,...axis},
+    series:[{type:'bar',barWidth:16,data:memberLoads,itemStyle:{color:'#2f6bff',borderRadius:[0,3,3,0]},label:{show:true,position:'right',color:'#16202b',fontSize:11}}]
+} : emptyOption('当前没有未完成任务'));
+makeChart('projectOverdue', projectLabels.length ? {
+    tooltip:{trigger:'axis',formatter:p=>`${p[0].name}<br/>${projectOverdueTexts[p[0].dataIndex]}（${p[0].value}%）`},grid:{left:110,right:56,top:16,bottom:32},
+    xAxis:{type:'value',max:100,axisLabel:{formatter:'{value}%',color:'#6b7b8c',fontSize:11},axisLine:axis.axisLine,axisTick:axis.axisTick,splitLine:axis.splitLine},
+    yAxis:{type:'category',inverse:true,data:projectLabels,...axis},
+    series:[{type:'bar',barWidth:16,data:projectOverdueRates,itemStyle:{color:'#e8534d',borderRadius:[0,3,3,0]},label:{show:true,position:'right',formatter:'{c}%',color:'#16202b',fontSize:11}}]
+} : emptyOption('所选范围内没有到期任务'));
+</script>
+}

@@ -1,4 +1,4 @@
-﻿@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.Identity
 @using ToDo.Entities
 @inject SignInManager<ApplicationUser> SignInManager
 @inject UserManager<ApplicationUser> UserManager
@@ -66,6 +66,7 @@
                     <a class="app-nav-link @(currentPage.StartsWith("/Tasks", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Tasks/Index"><i class="bi bi-check2-square"></i><span>任务看板</span></a>
                     <a class="app-nav-link @(currentPage.StartsWith("/MeetingMinutes", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/MeetingMinutes/Index"><i class="bi bi-calendar3"></i><span>会议纪要</span></a>
                     <a class="app-nav-link @(currentPage.StartsWith("/Reports", StringComparison.OrdinalIgnoreCase) || currentPage.StartsWith("/DailySummary", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/DailySummary/Index"><i class="bi bi-bar-chart"></i><span>工作报告</span></a>
+                    <a class="app-nav-link @(currentPage.StartsWith("/Effectiveness", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Effectiveness/Index"><i class="bi bi-graph-up-arrow"></i><span>效能评估</span></a>
                     <div class="app-nav-label">协作与记录</div>
                     <a class="app-nav-link @(currentPage.StartsWith("/Approvals", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Approvals/Index"><i class="bi bi-check2-square"></i><span>审批中心</span></a>
                     <a class="app-nav-link @((currentPage.StartsWith("/Agents", StringComparison.OrdinalIgnoreCase) && !currentPage.StartsWith("/Agents/WorkItems", StringComparison.OrdinalIgnoreCase)) || currentPage.StartsWith("/AiSessions", StringComparison.OrdinalIgnoreCase) ? "active" : "")" asp-page="/Agents/Index"><i class="bi bi-robot"></i><span>Agent中心</span></a>

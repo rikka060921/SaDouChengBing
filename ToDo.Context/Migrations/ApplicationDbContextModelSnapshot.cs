@@ -2146,11 +2146,23 @@ namespace ToDo.Context.Migrations
                     b.Property<DateTime>("CreateTime")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<string>("EditSourceSummary")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("EditedSummary")
+                        .HasColumnType("longtext");
+
+                    b.Property<int>("HumanRevision")
+                        .HasColumnType("int");
+
                     b.Property<bool>("IsAutomatic")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("LastHumanEditedAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<DateTime>("SummaryDate")
                         .HasColumnType("datetime(6)");

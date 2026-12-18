@@ -265,6 +265,7 @@ public class AgentExecutionService
 
             if (isTaskAssistance && !await TaskAssistanceService.CanAccessSessionAsync(_context, session, userId!.Value, false, cancellationToken))
                 throw new UnauthorizedAccessException("AI 协助权限已变更，本次结果不再提供");
+            AgentUsageDetails.Record(session, completion);
             await _sessions.CompleteTurnAsync(
                 session,
                 processed.CleanResponse,

@@ -1,5 +1,9 @@
 # Working agreement
 
+## New conversation
+- Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md), then check Git status and the active checkout before making changes.
+- Treat historical chat and old handoff snapshots as context, not current requirements or proof of deployment.
+
 ## Communication
 - Respond in Chinese. Clarify material ambiguity before implementation; do not repeatedly ask for choices already settled.
 - For longer tasks, report meaningful progress and verification boundaries.

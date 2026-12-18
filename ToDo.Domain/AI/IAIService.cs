@@ -86,6 +86,8 @@ namespace ToDo.Domain.AI
         public string FinishReason { get; set; } = string.Empty;
         public int? InputTokens { get; set; }
         public int? OutputTokens { get; set; }
+        public int? CachedInputTokens { get; set; }
+        public int? FirstTokenMilliseconds { get; set; }
         public decimal? EstimatedCost { get; set; }
         public List<AICompletionToolCall> ToolCalls { get; set; } = new();
     }

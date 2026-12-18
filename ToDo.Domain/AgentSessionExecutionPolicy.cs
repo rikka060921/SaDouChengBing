@@ -30,10 +30,15 @@ public static class AgentSessionExecutionPolicy
     public static bool IsTaskAssistance(AiSession session)
     {
         // 保留不可由普通继续指令修改的独立标志，元数据损坏时也不能退回可写执行。
-        if (session.SessionKey.StartsWith(AssistanceKeyPrefix, StringComparison.Ordinal)) return true;
+        return session.SessionKey.StartsWith(AssistanceKeyPrefix, StringComparison.Ordinal)
+            || IsTaskAssistanceMetadata(session.MetadataJson);
+    }
+
+    public static bool IsTaskAssistanceMetadata(string? metadataJson)
+    {
         try
         {
-            using var json = JsonDocument.Parse(session.MetadataJson ?? "{}");
+            using var json = JsonDocument.Parse(metadataJson ?? "{}");
             return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("source", out var value)
                 && value.ValueKind == JsonValueKind.String && value.GetString() == "task-assistance";
         }

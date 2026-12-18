@@ -22,9 +22,15 @@
     <!-- 当日汇总总卡片 -->
     @if (Model.Summary != null)
     {
+        var edited = Model.CanGenerateForCurrentUser && Model.Summary.EditedSummary != null;
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <strong>@Model.Summary.Title</strong>
+                @if (edited)
+                {
+                    <span class="badge bg-warning text-dark">AI 生成后人工修订</span>
+                    <span class="small text-muted">修订于 @Model.Summary.LastHumanEditedAt?.ToString("yyyy-MM-dd HH:mm")</span>
+                }
                 <span class="small text-muted">
                     @(Model.Summary.IsAutomatic ? "定时触发 AI 生成" : "手动触发 AI 生成")
                     · @Model.Summary.CreateTime.ToString("yyyy-MM-dd HH:mm")
@@ -33,9 +39,27 @@
                         <text> · 汇总范围 @Model.Summary.SummaryStartAt.Value.ToString("MM-dd HH:mm")—@Model.Summary.SummaryEndAt.Value.ToString("MM-dd HH:mm")</text>
                     }
                 </span>
+                @if (Model.CanGenerateForCurrentUser && Model.Summary.SummaryStatus == 1 && !string.IsNullOrWhiteSpace(Model.Summary.TotalSummary))
+                {
+                    <a asp-page="./Edit" asp-route-summaryId="@Model.Summary.Id" class="btn btn-sm btn-outline-primary">编辑正文</a>
+                }
             </div>
             <div class="card-body">
-                <div style="white-space: pre-wrap; line-height: 1.7;">@Model.Summary.TotalSummary</div>
+                <div style="white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7;">@(edited ? Model.Summary.EditedSummary : Model.Summary.TotalSummary)</div>
+                @if (edited)
+                {
+                    <details class="mt-3">
+                        <summary>查看修订所用的 AI 原稿</summary>
+                        <div class="mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere;">@Model.Summary.EditSourceSummary</div>
+                    </details>
+                    @if (Model.Summary.TotalSummary != Model.Summary.EditSourceSummary)
+                    {
+                        <details class="mt-3">
+                            <summary>查看重新生成的 AI 正文（未覆盖人工修订）</summary>
+                            <div class="mt-2" style="white-space: pre-wrap; overflow-wrap: anywhere;">@Model.Summary.TotalSummary</div>
+                        </details>
+                    }
+                }
             </div>
         </div>
     }

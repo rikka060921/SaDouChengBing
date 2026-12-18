@@ -18,6 +18,17 @@ public interface ITencentMeetingLocalCliService
     Task<List<TencentMeetDailyItem>> QueryDailyMeetListAsync(DateTime meetDate);
 
     /// <summary>
+    /// 只读取本地缓存中的每日会议列表，不调用 CLI。
+    /// 传空日期表示读取全部已缓存日期。
+    /// </summary>
+    Task<List<TencentMeetDailyItem>> ReadCachedDailyMeetListsAsync(DateTime? startDate, DateTime? endDateInclusive);
+
+    /// <summary>
+    /// 只读取本地缓存的单场转写文本，不调用 CLI；没有缓存时返回 null。
+    /// </summary>
+    Task<TencentMeetTranscriptResult?> ReadCachedTranscriptAsync(string recordFileId);
+
+    /// <summary>
     /// 根据recordFileId拉取单场会议清洗后的转写文本
     /// </summary>
     /// <param name="recordFileId">录制文件ID</param>

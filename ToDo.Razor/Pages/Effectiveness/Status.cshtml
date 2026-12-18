@@ -1,0 +1,74 @@
+@page
+@model ToDo.Razor.Pages.Effectiveness.StatusModel
+@using System.Text.Json
+@using TaskStatus = ToDo.Entities.TaskStatus
+@{
+    ViewData["Title"] = "任务状态分布";
+}
+<link rel="stylesheet" href="~/css/effectiveness.css" asp-append-version="true" />
+
+<partial name="_EffectivenessFilter" model="Model" />
+
+<div class="eff-grid">
+    <section class="eff-card eff-wide">
+        <div class="eff-card-head"><h2>任务状态构成 · 分项目</h2><span>单位：项 · 待审核与已逾期可重复统计 · 点击图例可隐藏该状态</span></div>
+        <div id="projectStack" class="eff-chart tall"></div>
+    </section>
+    <section class="eff-card">
+        <div class="eff-card-head"><h2>各状态平均滞留时长</h2><span>天 · 滞留越长越可能是瓶颈</span></div>
+        <div id="retentionChart" class="eff-chart"></div>
+    </section>
+    <section class="eff-card">
+        <div class="eff-card-head"><h2>状态流转健康度</h2><span>所选时间范围内的流转次数</span></div>
+        <div id="transitionChart" class="eff-chart"></div>
+    </section>
+    <section class="eff-card eff-wide">
+        <div class="eff-card-head"><h2>状态明细</h2><span>点击“查看任务”跳转任务看板</span></div>
+        <div class="eff-table-wrap">
+            <table class="table eff-table">
+                <thead><tr><th>状态</th><th>任务数</th><th>占比</th><th>平均滞留</th><th>最早滞留任务</th><th>健康度</th><th>操作</th></tr></thead>
+                <tbody>
+                @foreach (var row in Model.Rows)
+                {
+                    var taskStatus = row.Status switch { "已完成" => nameof(TaskStatus.Completed), "进行中" => nameof(TaskStatus.InProgress), "待审核" => nameof(TaskStatus.PendingConfirmation), "未开始" => nameof(TaskStatus.NotStarted), _ => null };
+                    <tr>
+                        <td>@row.Status</td><td>@row.Count</td><td>@row.Percent%</td><td>@row.Retention</td><td>@row.Earliest</td>
+                        <td><span class="badge @(row.Health == "需处理" ? "bg-danger" : row.Health == "关注" ? "bg-warning text-dark" : "bg-success")">@row.Health</span></td>
+                        <td><a class="btn btn-sm btn-outline-primary" asp-page="/Tasks/Index" asp-route-projectId="@Model.ProjectId" asp-route-status="@taskStatus" asp-route-endDate="@(row.Status == "已逾期" ? DateTime.Today.ToString("yyyy-MM-dd") : null)">查看任务</a></td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+@section Scripts {
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script>
+const projectNames = @Html.Raw(JsonSerializer.Serialize(Model.ProjectNames));
+const stackedSeries = @Html.Raw(JsonSerializer.Serialize(Model.StackedSeries));
+const retentionValues = @Html.Raw(JsonSerializer.Serialize(Model.RetentionValues));
+const transitionLabels = @Html.Raw(JsonSerializer.Serialize(Model.TransitionLabels));
+const transitionValues = @Html.Raw(JsonSerializer.Serialize(Model.TransitionValues));
+const statusNames = @Html.Raw(JsonSerializer.Serialize(StatusModel.StatusNames));
+const axis = {axisLine:{lineStyle:{color:'#dbe2e9'}},axisTick:{show:false},axisLabel:{color:'#6b7b8c',fontSize:11},splitLine:{lineStyle:{color:'#eef2f5'}}};
+function makeChart(id, option) { const el=document.getElementById(id); const chart=echarts.init(el); chart.setOption(option); window.addEventListener('resize',()=>chart.resize()); }
+function emptyOption(text) { return {graphic:{type:'text',left:'center',top:'middle',style:{text:text,fill:'#6b7b8c',fontSize:13}},xAxis:{show:false},yAxis:{show:false},series:[]}; }
+makeChart('projectStack', projectNames.length ? {
+    tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},legend:{top:4,right:10,textStyle:{color:'#6b7b8c',fontSize:11}},grid:{left:50,right:24,top:48,bottom:38},
+    xAxis:{type:'category',data:projectNames,...axis},yAxis:{type:'value',minInterval:1,...axis},
+    series:stackedSeries.map(s=>({name:s.name,type:'bar',stack:'status',barMaxWidth:46,data:s.data,itemStyle:{color:s.color}}))
+} : emptyOption('当前筛选范围内没有任务'));
+makeChart('retentionChart', {
+    tooltip:{trigger:'axis',formatter:p=>`${p[0].name}：${p[0].value} 天`},grid:{left:48,right:24,top:24,bottom:38},
+    xAxis:{type:'category',data:statusNames,...axis},yAxis:{type:'value',name:'天',...axis},
+    series:[{type:'bar',barWidth:30,data:retentionValues.map((v,i)=>({value:v,itemStyle:{color:['#22a06b','#2f6bff','#f0a020','#b9c4d0','#e8534d'][i]}})),label:{show:true,position:'top',formatter:'{c} 天',fontSize:11}}]
+});
+makeChart('transitionChart', {
+    tooltip:{trigger:'axis'},grid:{left:48,right:24,top:24,bottom:70},
+    xAxis:{type:'category',data:transitionLabels,...axis,axisLabel:{color:'#6b7b8c',fontSize:10,interval:0,rotate:18}},yAxis:{type:'value',name:'次数',minInterval:1,...axis},
+    series:[{type:'bar',barWidth:30,data:transitionValues.map((v,i)=>({value:v,itemStyle:{color:['#2f6bff','#7fa6c3','#22a06b','#e8534d'][i]}})),label:{show:true,position:'top',fontSize:11}}]
+});
+</script>
+}

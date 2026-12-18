@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using ToDo.Domain;
@@ -35,6 +37,10 @@ public sealed class TencentMeetingCacheTests
     [InlineData("{\"data\":{\"meeting_info_list\":null}}")]
     [InlineData("{\"data\":{\"meeting_info_list\":[null]}}")]
     [InlineData("{\"data\":{\"meeting_info_list\":[{\"meeting_id\":123}]}}")]
+    [InlineData("""{"data":{"meeting_info_list":[{}]}}""")]
+    [InlineData("""{"success":false,"data":{"meeting_info_list":[]}}""")]
+    [InlineData("""{"error":"unavailable","data":{"meeting_info_list":[]}}""")]
+    [InlineData("""{"errcode":503,"data":{"meeting_info_list":[]}}""")]
     public async Task InvalidListResponse_PreservesCachedMeetings(string output)
     {
         using var cli = new FakeCli();
@@ -66,6 +72,20 @@ public sealed class TencentMeetingCacheTests
         Assert.Empty(await cli.QueryDailyMeetListAsync(day));
         cli.LoggedIn = false;
         Assert.Empty(await cli.QueryDailyMeetListAsync(day));
+        Assert.Empty(await cli.ReadCachedDailyMeetListsAsync(day, day));
+    }
+
+    [Fact]
+    public async Task NonEmptyListWithoutRecording_DoesNotEraseOfflineCache()
+    {
+        using var cli = new FakeCli();
+        var day = new DateTime(2026, 9, 12);
+        Assert.Single(await cli.QueryDailyMeetListAsync(day));
+        cli.ListOutput = """{"data":{"meeting_info_list":[{"meeting_id":"new-meeting"}]}}""";
+        cli.RecordingUnavailable = true;
+        Assert.Empty(await cli.QueryDailyMeetListAsync(day));
+        cli.LoggedIn = false;
+        Assert.Equal("record-1", Assert.Single(await cli.QueryDailyMeetListAsync(day)).RecordFileId);
     }
 
     [Theory]
@@ -119,13 +139,17 @@ public sealed class TencentMeetingCacheTests
     {
         private readonly string _directory;
         public bool LoggedIn { get; set; } = true;
+        public bool RecordingUnavailable { get; set; }
         public int Meetings { get; set; } = 1;
         public int ListCalls { get; private set; }
         public string? ListOutput { get; set; }
         public string? TranscriptOutput { get; set; }
         public string Transcript { get; set; } = "转写内容";
         public FakeCli() : this(Path.Combine(Path.GetTempPath(), "todo-cache-test-" + Guid.NewGuid().ToString("N"))) { }
-        private FakeCli(string directory) : base(Options.Create(new MeetingCliOptions { MeetingCacheRoot = directory }), NullLogger<TencentMeetingLocalCliService>.Instance) => _directory = directory;
+        private FakeCli(string directory) : base(
+            Options.Create(new MeetingCliOptions { MeetingCacheRoot = directory }),
+            new FakeHostEnvironment { ContentRootPath = directory },
+            NullLogger<TencentMeetingLocalCliService>.Instance) => _directory = directory;
         internal override Task<string> ExecuteCliCommandAsync(List<string> args, bool throwOnError = true)
         {
             if (args[0] == "auth") return Task.FromResult(LoggedIn ? "Logged in" : "Not authenticated");
@@ -134,9 +158,18 @@ public sealed class TencentMeetingCacheTests
                 ListCalls++;
                 return Task.FromResult(ListOutput ?? JsonSerializer.Serialize(new { data = new { meeting_info_list = Enumerable.Range(1, Meetings).Select(i => new { meeting_id = $"meeting-{i}", subject = $"meeting-{i}", start_time = "2026-09-12T10:00:00+08:00", end_time = "2026-09-12T11:00:00+08:00" }) } }));
             }
+            if (RecordingUnavailable && args[1] == "list") return Task.FromResult(string.Empty);
             if (args[1] == "transcript-get") return Task.FromResult(TranscriptOutput ?? JsonSerializer.Serialize(new { data = new { minutes = new { paragraphs = new[] { new { speaker = new { user_name = "测试人员" }, sentences = new[] { new { words = new[] { new { text = Transcript } } } } } } } } }));
             return Task.FromResult("{\"data\":{\"record_meetings\":[{\"record_files\":[{\"record_file_id\":\"record-1\"}]}]}}");
         }
         public void Dispose() => Directory.Delete(_directory, recursive: true);
+    }
+
+    private sealed class FakeHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "ToDo.Test";
+        public string ContentRootPath { get; set; } = string.Empty;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }

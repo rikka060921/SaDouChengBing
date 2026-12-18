@@ -28,6 +28,12 @@
         font-size: .8rem; line-height: 1.55; color: #333; white-space: pre-line;
         pointer-events: none;
     }
+    /* 新建任务回跳后，自动勾选的任务行闪烁提示（只闪一次） */
+    #taskTableBody tr.task-row-new { animation: taskRowFlash 1.2s ease-in-out 1; }
+    @@keyframes taskRowFlash {
+        0%, 100% { background-color: transparent; }
+        50% { background-color: #ffe69c; }
+    }
 </style>
 
 <partial name="_ProjectNav" view-data="ViewData" />
@@ -82,7 +88,7 @@
                     </button>
                 }
             </div>
-            <textarea id="draftContent" class="form-control" rows="14"
+            <textarea id="draftContent" class="form-control" rows="8"
                       placeholder="勾选下方任务后自动汇总到这里" @(Model.IsReadOnly ? "readonly" : "")>@Model.DraftContent</textarea>
             <div class="form-text" id="contentHint"></div>
         </div>
@@ -93,6 +99,13 @@
              data-bs-toggle="collapse" data-bs-target="#prepSourceCollapse" aria-expanded="false">
             <h5 class="mb-0">选择项目与任务 <span class="text-muted small">（勾选后自动汇总到会议内容）</span></h5>
             <div class="d-flex gap-2 align-items-center">
+                @if (!Model.IsReadOnly)
+                {
+                    <button type="button" class="btn btn-sm btn-primary" id="btnNewTask" disabled
+                            title="请先勾选项目">
+                        <i class="bi bi-plus-lg me-1"></i>新建任务
+                    </button>
+                }
                 <span class="text-muted small" id="taskCount">@Model.CurrentTasks.Count 条</span>
                 <i class="bi bi-chevron-down"></i>
             </div>
@@ -213,6 +226,7 @@
                         </tbody>
                     </table>
                 </div>
+                <div id="newTaskNotice" class="alert alert-warning py-2 px-3 mt-3 d-none"></div>
                 @if (!Model.IsReadOnly)
                 {
                     <div class="mt-3">
@@ -296,6 +310,25 @@
     }
 </div>
 
+<div class="modal fade" id="newTaskProjectModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">新建任务</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="text-muted small mb-2">请选择新任务所属项目（仅列出已勾选且有建任务权限的项目）</div>
+                <div id="newTaskProjectList" class="d-flex flex-column gap-2"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="btnConfirmNewTaskProject">去新建</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <input type="hidden" id="antiforgeryToken" value="@Model.AntiforgeryToken" />
 
 <script>
@@ -304,6 +337,12 @@
         const isReadOnly = @Json.Serialize(Model.IsReadOnly);
         // 已存内容视为"已手工确认"，勾选变化不覆盖；新建/空内容则自动汇总
         let contentEdited = @Json.Serialize(!string.IsNullOrWhiteSpace(Model.DraftContent));
+        // 可新建任务的项目（与后端 CanEditTaskAsync 新建口径一致）
+        const creatableProjectIds = new Set(@Json.Serialize(Model.CreatableProjectIds));
+        // 新建任务回跳时携带的任务ID
+        const newTaskId = @Json.Serialize(Model.NewTaskId);
+        // 跳转任务页前的页面状态暂存键，避免未保存草稿丢失勾选和手填内容
+        const newTaskStateKey = 'meetingPrep:newTaskState';
 
         function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
         function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
@@ -452,6 +491,142 @@
             } catch (e) { alert('加载任务失败，请重试'); }
         }
 
+        // ===== 新建任务：权限判断 / 项目选择 / 状态暂存 =====
+        function projectNameOf(id) {
+            return (document.querySelector(`label[for="project-${id}"]`)?.textContent || `项目#${id}`).trim();
+        }
+
+        function checkedCreatableProjects() {
+            return Array.from(document.querySelectorAll('.project-checkbox:checked'))
+                .map(cb => parseInt(cb.value))
+                .filter(id => creatableProjectIds.has(id))
+                .map(id => ({ id, name: projectNameOf(id) }));
+        }
+
+        function updateNewTaskButton() {
+            const btn = document.getElementById('btnNewTask');
+            if (!btn) return;
+            const checkedCount = document.querySelectorAll('.project-checkbox:checked').length;
+            const creatable = checkedCreatableProjects();
+            btn.disabled = creatable.length === 0;
+            btn.title = checkedCount === 0
+                ? '请先勾选项目'
+                : creatable.length === 0 ? '当前勾选的项目没有建任务权限' : '在所选项目中新建任务并自动勾选';
+        }
+
+        function saveStateForNewTask() {
+            const state = {
+                projectIds: Array.from(document.querySelectorAll('.project-checkbox:checked')).map(cb => parseInt(cb.value)),
+                taskIds: Array.from(document.querySelectorAll('.task-checkbox:checked')).map(cb => parseInt(cb.value)),
+                title: document.getElementById('draftTitle')?.value ?? '',
+                location: document.getElementById('draftLocation')?.value ?? '',
+                meetingTime: document.getElementById('meetingTime')?.value ?? '',
+                content: document.getElementById('draftContent')?.value ?? '',
+                contentEdited: contentEdited
+            };
+            try { sessionStorage.setItem(newTaskStateKey, JSON.stringify(state)); } catch (e) { }
+        }
+
+        function goCreateTask(projectId) {
+            const draftId = parseInt(document.getElementById('draftId').value) || 0;
+            saveStateForNewTask();
+            window.location.href = `/Tasks/Edit?projectId=${projectId}&returnPage=Projects/MeetingPreparation&returnId=${draftId}`;
+        }
+
+        function openNewTaskProjectModal(projects) {
+            const list = document.getElementById('newTaskProjectList');
+            if (!list) return;
+            list.innerHTML = projects.map((p, i) => `
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="newTaskProject" id="newTaskProject-${p.id}" value="${p.id}" ${i === 0 ? 'checked' : ''} />
+                    <label class="form-check-label" for="newTaskProject-${p.id}">${escapeHtml(p.name)}</label>
+                </div>`).join('');
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('newTaskProjectModal')).show();
+        }
+
+        document.getElementById('btnNewTask')?.addEventListener('click', function (e) {
+            // 按钮在折叠卡片头部内，阻止点击触发折叠
+            e.preventDefault();
+            e.stopPropagation();
+            const checkedCount = document.querySelectorAll('.project-checkbox:checked').length;
+            if (checkedCount === 0) { alert('请先在下方勾选项目，再新建任务'); return; }
+            const projects = checkedCreatableProjects();
+            if (projects.length === 0) { alert('当前勾选的项目没有建任务权限'); return; }
+            if (projects.length === 1) { goCreateTask(projects[0].id); return; }
+            openNewTaskProjectModal(projects);
+        });
+
+        document.getElementById('btnConfirmNewTaskProject')?.addEventListener('click', function () {
+            const selected = document.querySelector('input[name="newTaskProject"]:checked');
+            if (!selected) { alert('请选择新任务所属项目'); return; }
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('newTaskProjectModal')).hide();
+            goCreateTask(parseInt(selected.value));
+        });
+
+        // 回跳后恢复跳转前的页面状态，并自动勾选、高亮新建任务
+        async function restoreAfterNewTask() {
+            if (!newTaskId || isReadOnly) return;
+
+            // 展开任务区，确保高亮行可见
+            document.getElementById('prepSourceCollapse')?.classList.add('show');
+            document.querySelector('[data-bs-target="#prepSourceCollapse"]')?.setAttribute('aria-expanded', 'true');
+
+            let state = null;
+            try { state = JSON.parse(sessionStorage.getItem(newTaskStateKey) || 'null'); } catch (e) { state = null; }
+            sessionStorage.removeItem(newTaskStateKey);
+
+            if (state) {
+                document.querySelectorAll('.project-checkbox').forEach(cb => {
+                    cb.checked = (state.projectIds || []).map(Number).includes(parseInt(cb.value));
+                });
+                updateNewTaskButton();
+                // 先清空服务端按已保存草稿渲染的勾选，避免覆盖跳转前未保存的勾选变化
+                document.querySelectorAll('.task-checkbox').forEach(cb => { cb.checked = false; });
+                await refreshTasks();
+
+                const wantIds = new Set((state.taskIds || []).map(Number));
+                wantIds.add(newTaskId);
+                document.querySelectorAll('.task-checkbox').forEach(cb => {
+                    if (wantIds.has(parseInt(cb.value))) cb.checked = true;
+                });
+
+                const titleEl = document.getElementById('draftTitle');
+                if (titleEl && state.title) titleEl.value = state.title;
+                const locationEl = document.getElementById('draftLocation');
+                if (locationEl) locationEl.value = state.location ?? '';
+                const timeEl = document.getElementById('meetingTime');
+                if (timeEl && state.meetingTime) timeEl.value = state.meetingTime;
+                const contentEl = document.getElementById('draftContent');
+                if (contentEl) contentEl.value = state.content ?? '';
+                contentEdited = !!state.contentEdited;
+            }
+
+            const row = document.querySelector(`#taskTableBody tr[data-task-id="${newTaskId}"]`);
+            if (!row) {
+                const notice = document.getElementById('newTaskNotice');
+                if (notice) {
+                    notice.textContent = '新任务已创建，但未出现在当前任务列表（可能所属项目未勾选，或任务状态不在未开始、进行中、待审核范围内），因此未自动勾选。';
+                    notice.classList.remove('d-none');
+                }
+                updateContentHint();
+                return;
+            }
+
+            const cb = row.querySelector('.task-checkbox');
+            if (cb) cb.checked = true;
+            row.classList.add('task-row-new');
+            row.addEventListener('animationend', () => row.classList.remove('task-row-new'), { once: true });
+            row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+
+            if (contentEdited) {
+                updateContentHint();
+                const hint = document.getElementById('contentHint');
+                if (hint) hint.textContent = '已自动勾选新建任务；当前会议内容已手工编辑，如需并入请点击「重新汇总」。';
+            } else {
+                maybeAutoGenerate();
+            }
+        }
+
         // 渲染"上次会议至今已完成任务"按项目分组的折叠区
         function renderCompletedByProject(completedByProject, selectedIds) {
             const container = document.getElementById('completedProjectsContainer');
@@ -590,6 +765,7 @@
 
         if (!isReadOnly) {
             document.querySelectorAll('.project-checkbox').forEach(cb => cb.addEventListener('change', refreshTasks));
+            document.querySelectorAll('.project-checkbox').forEach(cb => cb.addEventListener('change', updateNewTaskButton));
 
             // 任务勾选变化（委托，兼容 AJAX 重绘后的行）→ 自动汇总
             document.getElementById('taskTableBody')?.addEventListener('change', function(e) {
@@ -612,6 +788,7 @@
             document.getElementById('btnRegenerateContent')?.addEventListener('click', regenerateContent);
 
             updateContentHint();
+            updateNewTaskButton();
 
             document.getElementById('btnSaveDraft').addEventListener('click', async function() {
                 const title = document.getElementById('draftTitle').value.trim();
@@ -642,5 +819,7 @@
         } else {
             updateContentHint();
         }
+
+        restoreAfterNewTask();
     })();
 </script>

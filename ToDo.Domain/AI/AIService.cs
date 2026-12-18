@@ -21,8 +21,8 @@ namespace ToDo.Domain.AI
         private readonly string _apiKey;
         private readonly string _apiUrl;
         private readonly string _modelName;
-        private readonly decimal _inputPricePerMillion;
-        private readonly decimal _outputPricePerMillion;
+        private readonly decimal? _inputPricePerMillion;
+        private readonly decimal? _outputPricePerMillion;
         private readonly IConfiguration _configuration;
 
         /// <summary>
@@ -35,8 +35,8 @@ namespace ToDo.Domain.AI
             _apiKey = configuration["AI:ApiKey"]?.Trim() ?? string.Empty;
             _apiUrl = configuration["AI:ApiUrl"]?.Trim() ?? string.Empty;
             _modelName = configuration["AI:ModelName"]?.Trim() ?? string.Empty;
-            _inputPricePerMillion = decimal.TryParse(configuration["AI:InputPricePerMillion"], out var inputPrice) ? Math.Max(0, inputPrice) : 0;
-            _outputPricePerMillion = decimal.TryParse(configuration["AI:OutputPricePerMillion"], out var outputPrice) ? Math.Max(0, outputPrice) : 0;
+            _inputPricePerMillion = decimal.TryParse(configuration["AI:InputPricePerMillion"], out var inputPrice) && inputPrice >= 0 ? inputPrice : null;
+            _outputPricePerMillion = decimal.TryParse(configuration["AI:OutputPricePerMillion"], out var outputPrice) && outputPrice >= 0 ? outputPrice : null;
 
             if (string.IsNullOrWhiteSpace(_apiKey))
             {
@@ -1313,13 +1313,25 @@ namespace ToDo.Domain.AI
 
                     int? inputTokens = null;
                     int? outputTokens = null;
-                    if (result.RootElement.TryGetProperty("usage", out var usage))
+                    int? cachedTokens = null, firstTokenMs = null;
+                    static int? NonNegative(JsonElement obj, string key) =>
+                        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var n)
+                        && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var v) && v >= 0 ? v : null;
+                    if (result.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                     {
-                        if (usage.TryGetProperty("prompt_tokens", out var promptTokens) && promptTokens.TryGetInt32(out var input)) inputTokens = input;
-                        if (usage.TryGetProperty("completion_tokens", out var completionTokens) && completionTokens.TryGetInt32(out var output)) outputTokens = output;
+                        inputTokens = NonNegative(usage, "prompt_tokens") ?? NonNegative(usage, "input_tokens");
+                        outputTokens = NonNegative(usage, "completion_tokens") ?? NonNegative(usage, "output_tokens");
+                        if (usage.TryGetProperty("prompt_tokens_details", out var details)
+                            || usage.TryGetProperty("input_tokens_details", out details))
+                            cachedTokens = NonNegative(details, "cached_tokens");
+                        cachedTokens ??= NonNegative(usage, "prompt_cache_hit_tokens");
+                        if (!inputTokens.HasValue || cachedTokens > inputTokens) cachedTokens = null;
+                        // Non-streaming responses have no observable time to first token.
+                        firstTokenMs = NonNegative(usage, "first_token_ms");
                     }
                     decimal? estimatedCost = null;
-                    if ((_inputPricePerMillion > 0 || _outputPricePerMillion > 0) && inputTokens.HasValue && outputTokens.HasValue)
+                    if (_inputPricePerMillion.HasValue && _outputPricePerMillion.HasValue
+                        && (_inputPricePerMillion > 0 || _outputPricePerMillion > 0) && inputTokens.HasValue && outputTokens.HasValue)
                         estimatedCost = inputTokens.Value * _inputPricePerMillion / 1_000_000m
                             + outputTokens.Value * _outputPricePerMillion / 1_000_000m;
 
@@ -1333,6 +1345,8 @@ namespace ToDo.Domain.AI
                         FinishReason = finishReason ?? string.Empty,
                         InputTokens = inputTokens,
                         OutputTokens = outputTokens,
+                        CachedInputTokens = cachedTokens,
+                        FirstTokenMilliseconds = firstTokenMs,
                         EstimatedCost = estimatedCost,
                         ToolCalls = toolCalls
                     };

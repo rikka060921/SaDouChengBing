@@ -168,6 +168,120 @@ public class WorkReportAutomationTests
     }
 
     [Fact]
+    public async Task PersonalDailyEdit_LoadsGeneratedBodyThenLoadsLatestHumanBody()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var summary = await AddGeneratedDailyAsync(f);
+        var page = new ToDo.Razor.Pages.DailySummary.EditModel(f.Context)
+        {
+            SummaryId = summary.Id,
+            PageContext = new PageContext { HttpContext = f.Http(2) }
+        };
+
+        Assert.IsType<PageResult>(await page.OnGetAsync());
+        Assert.Equal("AI 原稿\n第二行", page.ReportBody);
+        await new PersonalDailyEditService(f.Context).SaveAsync(2, summary.Id, "从 AI 原稿改出的正文", page.ExpectedVersion);
+
+        Assert.IsType<PageResult>(await page.OnGetAsync());
+        Assert.Equal("从 AI 原稿改出的正文", page.ReportBody);
+        Assert.Equal(summary.TotalSummary, page.Summary.EditSourceSummary);
+        Assert.NotNull(page.Summary.LastHumanEditedAt);
+        Assert.Equal(0, f.AI.Calls);
+    }
+
+    [Fact]
+    public async Task PersonalDailyEdit_RegeneratedAiDoesNotReplaceHumanBodyOrItsOriginal()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var summary = await AddGeneratedDailyAsync(f);
+        var edit = new PersonalDailyEditService(f.Context);
+        var initial = PersonalDailyEditService.VersionOf(summary);
+        await edit.SaveAsync(2, summary.Id, "人工修订", initial);
+
+        // Generation persists only its own fields on the existing summary.
+        var original = summary.TotalSummary;
+        summary.TotalSummary = "下一次生成的 AI 内容";
+        summary.CreateTime = summary.CreateTime.AddMinutes(1);
+        await f.Context.SaveChangesAsync();
+
+        var current = Assert.IsType<DailyWorkSummary>(await edit.FindAsync(2, summary.Id));
+        Assert.Equal("人工修订", current.EditedSummary);
+        Assert.Equal("下一次生成的 AI 内容", current.TotalSummary);
+        Assert.Equal(original, current.EditSourceSummary);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => edit.SaveAsync(2, summary.Id, "旧标签页正文", initial));
+        await edit.SaveAsync(2, summary.Id, "继续编辑", PersonalDailyEditService.VersionOf(current));
+        var revised = Assert.IsType<DailyWorkSummary>(await edit.FindAsync(2, summary.Id));
+        Assert.Equal(2, revised.HumanRevision);
+        Assert.Equal("继续编辑", revised.EditedSummary);
+        Assert.Equal(original, revised.EditSourceSummary);
+    }
+
+    [Theory]
+    [InlineData(1)] // System admin can read where already authorized, not edit another user's summary.
+    [InlineData(3)]
+    public async Task PersonalDailyEdit_RejectsAnotherUsersGetAndSave(int actorId)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var summary = await AddGeneratedDailyAsync(f);
+        var page = new ToDo.Razor.Pages.DailySummary.EditModel(f.Context)
+        {
+            SummaryId = summary.Id,
+            PageContext = new PageContext { HttpContext = f.Http(actorId) }
+        };
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NotFoundResult>(await page.OnGetAsync());
+        Assert.IsType<Microsoft.AspNetCore.Mvc.NotFoundResult>(await page.OnPostAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new PersonalDailyEditService(f.Context)
+            .SaveAsync(actorId, summary.Id, "不得改他人日报", PersonalDailyEditService.VersionOf(summary)));
+        Assert.Equal(0, summary.HumanRevision);
+    }
+
+    [Fact]
+    public async Task PersonalDailyEdit_RejectsStaleAiDraftAndEmptyBody()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var summary = await AddGeneratedDailyAsync(f);
+        var first = PersonalDailyEditService.VersionOf(summary);
+        summary.TotalSummary = "重新生成";
+        summary.CreateTime = summary.CreateTime.AddMinutes(1);
+        await f.Context.SaveChangesAsync();
+        var edit = new PersonalDailyEditService(f.Context);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => edit.SaveAsync(2, summary.Id, "旧的首稿", first));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            edit.SaveAsync(2, summary.Id, "  ", PersonalDailyEditService.VersionOf(summary)));
+        Assert.Null((await edit.FindAsync(2, summary.Id))!.EditedSummary);
+    }
+
+    [Fact]
+    public async Task PersonalDailyEdit_RejectsChangedSourceWithSameTimestampAndStaleHumanEdit()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var summary = await AddGeneratedDailyAsync(f);
+        var edit = new PersonalDailyEditService(f.Context);
+        var oldVersion = PersonalDailyEditService.VersionOf((await edit.FindAsync(2, summary.Id))!);
+        summary.TotalSummary = "同一时间戳下的新原稿";
+        await f.Context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => edit.SaveAsync(2, summary.Id, "旧稿", oldVersion));
+
+        var current = (await edit.FindAsync(2, summary.Id))!;
+        await edit.SaveAsync(2, summary.Id, "修订一", PersonalDailyEditService.VersionOf(current));
+        var version = PersonalDailyEditService.VersionOf((await edit.FindAsync(2, summary.Id))!);
+        await edit.SaveAsync(2, summary.Id, "修订二", version);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => edit.SaveAsync(2, summary.Id, "旧页面", version));
+        var saved = (await edit.FindAsync(2, summary.Id))!;
+        Assert.Equal("修订二", saved.EditedSummary);
+        Assert.Equal(summary.TotalSummary, saved.EditSourceSummary);
+    }
+
+    private static async Task<DailyWorkSummary> AddGeneratedDailyAsync(Fixture f)
+    {
+        var summary = new DailyWorkSummary { UserId = 2, SummaryDate = AppTime.Today,
+            Title = "我的日报", SummaryStatus = 1, TotalSummary = "AI 原稿\n第二行" };
+        f.Context.DailyWorkSummaries.Add(summary);
+        await f.Context.SaveChangesAsync();
+        return summary;
+    }
+
+    [Fact]
     public async Task Weekly_UsesOnlyProjectSourcesAndRetainsOriginalSnapshots()
     {
         await using var f = await Fixture.CreateAsync();

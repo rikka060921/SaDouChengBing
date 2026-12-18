@@ -118,6 +118,7 @@ public class EditModel : PageModel
         if (actualProjectId <= 0) return NotFound();
         if (!await CanEditTaskAsync(actualProjectId, currentUserId.Value, Task.Id == 0 ? null : Task.Id)) return Forbid();
         ProjectId = actualProjectId;
+        var isNewTask = Task.Id == 0;
 
         if (Task.AssigneeType == TaskAssigneeType.DigitalEmployee)
         {
@@ -375,6 +376,14 @@ public class EditModel : PageModel
 
         if (dispatchConfirmationTaskId.HasValue)
             return RedirectToPage("/Tasks/Details", new { id = dispatchConfirmationTaskId.Value });
+        // 从会前准备页新建任务：回跳时带上新任务ID，由页面自动勾选并高亮
+        if (isNewTask && string.Equals(ReturnPage, "Projects/MeetingPreparation", StringComparison.OrdinalIgnoreCase))
+            return RedirectToPage("/Projects/MeetingPreparation", new
+            {
+                projectId = Task.ProjectId,
+                draftId = ReturnId ?? 0,
+                newTaskId = Task.Id
+            });
         if (!string.IsNullOrWhiteSpace(ReturnPage) && ReturnId.HasValue)
             return RedirectToPage("/" + ReturnPage, new { id = ReturnId.Value });
         return RedirectToPage("/Tasks/Index", new { projectId = Task.ProjectId });
