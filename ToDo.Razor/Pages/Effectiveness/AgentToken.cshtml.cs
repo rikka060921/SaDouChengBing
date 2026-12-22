@@ -15,6 +15,8 @@ public class AgentTokenModel : AgentEffectivenessPageModel
     public long? TotalTokens => TotalInputTokens == null && TotalOutputTokens == null
         ? null : TotalInputTokens.GetValueOrDefault() + TotalOutputTokens.GetValueOrDefault();
     public decimal? EstimatedCost { get; private set; }
+    public List<Usage> CostDetails { get; private set; } = [];
+    public int PartialCosts { get; private set; }
     public int CostSamples { get; private set; }
     public int SessionCount { get; private set; }
     public int CompleteSamples { get; private set; }
@@ -28,6 +30,15 @@ public class AgentTokenModel : AgentEffectivenessPageModel
     public List<Row> Rows { get; private set; } = [];
     public record Row(string Name, string Model, int Sessions, long? Input, long? Output, decimal? Cost, int Priced);
 
+    public static string ModelLabel(Usage s)
+    {
+        var models = s.Stages.Select(r => r.Model).Distinct().ToList();
+        if (models.Count == 0) return string.IsNullOrWhiteSpace(s.ModelName) ? "未记录" : s.ModelName;
+        if (s.Stages.Sum(r => r.Input) != (s.Input ?? 0) || s.Stages.Sum(r => r.Output) != (s.Output ?? 0)
+            || s.Stages.Sum(r => r.Cost) != (s.Cost ?? 0)) return "含未分项用量";
+        return models.Count == 1 ? models[0] : "多模型";
+    }
+
     private static long? Sum(IEnumerable<int?> values)
     {
         var known = values.OfType<int>().ToArray();
@@ -39,6 +50,9 @@ public class AgentTokenModel : AgentEffectivenessPageModel
         if (!await LoadAgentScopeAsync()) return Challenge();
         var sessions = await SessionsAsync();
         SessionCount = sessions.Count;
+        Filter = null;
+        PartialCosts = sessions.Count(s => s.Cost.HasValue && s.Stages.Any(x => x.Calls != x.Priced));
+        CostDetails = Paginate(sessions.OrderByDescending(s => s.Cost).ThenByDescending(s => s.Started).ThenByDescending(s => s.SessionId));
         CompleteSamples = sessions.Count(s => s.Input.HasValue && s.Output.HasValue);
         TotalInputTokens = Sum(sessions.Select(s => s.Input));
         TotalOutputTokens = Sum(sessions.Select(s => s.Output));
@@ -56,7 +70,7 @@ public class AgentTokenModel : AgentEffectivenessPageModel
             TrendInputTokens.Add(part.Count == 0 ? 0 : Sum(part.Select(s => s.Input)));
             TrendOutputTokens.Add(part.Count == 0 ? 0 : Sum(part.Select(s => s.Output)));
         }
-        Rows = sessions.GroupBy(s => new { s.AgentId, s.ModelName }).Select(g => new Row(g.First().Name,
+        Rows = sessions.GroupBy(s => new { s.AgentId, ModelName = ModelLabel(s) }).Select(g => new Row(g.First().Name,
             string.IsNullOrWhiteSpace(g.Key.ModelName) ? "未记录" : g.Key.ModelName, g.Count(),
             Sum(g.Select(s => s.Input)), Sum(g.Select(s => s.Output)),
             g.Any(s => s.Cost.HasValue) ? g.Sum(s => s.Cost) : null, g.Count(s => s.Cost.HasValue)))

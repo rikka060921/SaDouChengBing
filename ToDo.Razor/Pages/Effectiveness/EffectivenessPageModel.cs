@@ -38,6 +38,8 @@ public abstract class EffectivenessPageModel : PageModel
     public List<EffectivenessTask> DeadlineTasks { get; private set; } = new();
     /// <summary>任务总数，按创建时间取样。</summary>
     public int TotalTaskCount => Tasks.Count;
+    public List<EffectivenessTask> CompletedInRange { get; private set; } = [];
+    public List<EffectivenessTask> CurrentLoad { get; private set; } = [];
     public List<EffectivenessLog> Logs { get; private set; } = new();
     public Dictionary<int, DateTime> CompletionTimes { get; private set; } = new();
     public Dictionary<int, DateTime> LastStatusTimes { get; private set; } = new();
@@ -46,6 +48,7 @@ public abstract class EffectivenessPageModel : PageModel
     protected DateTime RangeEnd { get; private set; }
     protected DateTime RangeEndExclusive { get; private set; }
     protected DateTime Now { get; private set; }
+    protected int CurrentUserId { get; private set; }
     protected bool CurrentUserIsSystemAdmin { get; private set; }
     protected virtual bool ApplySelectedMemberToTasks => true;
 
@@ -53,6 +56,7 @@ public abstract class EffectivenessPageModel : PageModel
     {
         var user = await _userManager.GetUserAsync(User);
         if (user == null || user.IsDeleted || user.Status != UserStatus.Active) return false;
+        CurrentUserId = user.Id;
         CurrentUserIsSystemAdmin = user.Role == UserRole.systemAdmin;
         Now = AppTime.Now;
         IsCustomRange = StartDate.HasValue && EndDate.HasValue && StartDate.Value.Date <= EndDate.Value.Date && EndDate.Value.Date < DateTime.MaxValue.Date;
@@ -74,7 +78,8 @@ public abstract class EffectivenessPageModel : PageModel
         if (user.Role != UserRole.systemAdmin)
         {
             projectQuery = projectQuery.Where(p => p.LeaderUserId == user.Id
-                || Context.ProjectUsers.Any(member => member.ProjectId == p.Id && member.UserId == user.Id));
+                || Context.ProjectUsers.Any(member => member.ProjectId == p.Id && member.UserId == user.Id
+                    && (p.IsEncrypted != '2' || member.ProjectRole == (int)ProjectRole.Admin)));
         }
         var projects = await projectQuery.OrderBy(p => p.Name).ToListAsync();
         AccessibleProjectIds = projects.Select(p => p.Id).ToList();
@@ -103,24 +108,27 @@ public abstract class EffectivenessPageModel : PageModel
         if (ProjectId.HasValue) taskQuery = taskQuery.Where(t => t.ProjectId == ProjectId.Value);
         if (MemberId.HasValue && ApplySelectedMemberToTasks) taskQuery = taskQuery.Where(t => t.AssigneeType == TaskAssigneeType.Human && t.AssigneeId == MemberId.Value);
 
-        // 任务集合按创建时间取样；逾期相关指标按截止时间取样，避免早创建、晚截止的任务被漏掉
-        var createdQuery = taskQuery;
-        var deadlineQuery = taskQuery;
+        // 同一批授权数据按不同业务时间分类，避免“本周完成”漏掉上周创建的任务。
         if (!IsAllHistory)
         {
-            createdQuery = createdQuery.Where(t => t.CreatedAt >= RangeStart && t.CreatedAt < RangeEndExclusive);
-            deadlineQuery = deadlineQuery.Where(t => t.EndTime >= RangeStart && t.EndTime < RangeEndExclusive);
+            var utcStart = AppTime.ToUtc(RangeStart);
+            var utcEnd = AppTime.ToUtc(RangeEndExclusive);
+            taskQuery = taskQuery.Where(t => t.Status != TaskStatus.Completed || t.CreatedAt >= RangeStart
+                || t.UpdatedAt >= RangeStart || t.EndTime >= RangeStart
+                || Context.ChangeLogs.Any(l => l.TaskId == t.Id && l.OperationTarget == OperationTarget.任务
+                    && l.OperatedAt >= utcStart && l.OperatedAt < utcEnd));
         }
+        var candidates = await ProjectTasks(taskQuery).ToListAsync();
+        Tasks = candidates.Where(t => InSelectedRange(t.CreatedAt)).ToList();
+        DeadlineTasks = candidates.Where(t => InSelectedRange(t.EndTime)).ToList();
+        CurrentLoad = candidates.Where(t => t.Status != TaskStatus.Completed && t.ActiveProject).ToList();
 
-        Tasks = await ProjectTasks(createdQuery).ToListAsync();
-        DeadlineTasks = await ProjectTasks(deadlineQuery).ToListAsync();
-
-        var taskIds = Tasks.Concat(DeadlineTasks).Select(t => t.Id).Distinct().ToList();
+        var taskIds = candidates.Select(t => t.Id).ToList();
         if (taskIds.Count > 0)
         {
             Logs = await Context.ChangeLogs.AsNoTracking()
                 .Where(l => l.TaskId.HasValue && taskIds.Contains(l.TaskId.Value) && l.OperationTarget == OperationTarget.任务)
-                .OrderBy(l => l.OperatedAt)
+                .OrderBy(l => l.OperatedAt).ThenBy(l => l.Id)
                 .Select(l => new EffectivenessLog
                 {
                     TaskId = l.TaskId!.Value,
@@ -132,13 +140,15 @@ public abstract class EffectivenessPageModel : PageModel
 
         foreach (var group in Logs.GroupBy(l => l.TaskId))
         {
-            var completion = group.FirstOrDefault(l => ParseStatus(l.AfterContent) == TaskStatus.Completed);
+            var completion = group.LastOrDefault(l => ParseStatus(l.AfterContent) == TaskStatus.Completed
+                && ParseStatus(l.BeforeContent) != TaskStatus.Completed);
             if (completion != null) CompletionTimes[group.Key] = AppTime.ToBeijingTime(completion.OperatedAt);
             var lastStatus = group.LastOrDefault(l => ParseStatus(l.AfterContent).HasValue);
             if (lastStatus != null) LastStatusTimes[group.Key] = AppTime.ToBeijingTime(lastStatus.OperatedAt);
         }
-        foreach (var task in Tasks.Concat(DeadlineTasks).Where(t => t.Status == TaskStatus.Completed && !CompletionTimes.ContainsKey(t.Id)).DistinctBy(t => t.Id))
+        foreach (var task in candidates.Where(t => t.Status == TaskStatus.Completed && !CompletionTimes.ContainsKey(t.Id)))
             CompletionTimes[task.Id] = task.UpdatedAt;
+        CompletedInRange = candidates.Where(t => t.Status == TaskStatus.Completed && InSelectedRange(CompletionAt(t))).ToList();
         return true;
     }
 
@@ -150,6 +160,7 @@ public abstract class EffectivenessPageModel : PageModel
             Title = t.Title,
             ProjectId = t.ProjectId,
             ProjectName = t.Project!.Name,
+            ActiveProject = t.Project.Status == ProjectStatus.Active,
             AssigneeId = t.AssigneeId,
             AssigneeType = t.AssigneeType,
             AssigneeName = t.AssigneeType == TaskAssigneeType.DigitalEmployee
@@ -167,7 +178,6 @@ public abstract class EffectivenessPageModel : PageModel
     public string DisplayStatus(EffectivenessTask task)
     {
         if (task.Status == TaskStatus.PendingConfirmation) return "待审核";
-        if (IsOverdue(task)) return "已逾期";
         return task.Status switch
         {
             TaskStatus.Completed => "已完成",
@@ -179,7 +189,7 @@ public abstract class EffectivenessPageModel : PageModel
     public bool IsInDisplayStatus(EffectivenessTask task, string status) =>
         status == "已逾期" ? IsOverdue(task) : DisplayStatus(task) == status;
 
-    public DateTime? CompletionAt(EffectivenessTask task) => CompletionTimes.GetValueOrDefault(task.Id);
+    public DateTime? CompletionAt(EffectivenessTask task) => CompletionTimes.TryGetValue(task.Id, out var time) ? time : null;
 
     protected bool InSelectedRange(DateTime? value) =>
         value.HasValue && (IsAllHistory || (value.Value >= RangeStart && value.Value < RangeEndExclusive));
@@ -191,7 +201,13 @@ public abstract class EffectivenessPageModel : PageModel
         var mondayOffset = ((int)earliest.DayOfWeek + 6) % 7;
         var start = earliest.Date.AddDays(-mondayOffset);
         var weeks = new List<DateTime>();
-        for (var day = start; day <= lastDay && weeks.Count < 52; day = day.AddDays(7)) weeks.Add(day);
+        // 长区间展示最近 52 周，避免全部历史只看到最早一年。
+        var skip = Math.Max(0, (lastDay.Date - start).Days / 7 - 51);
+        for (var day = start.AddDays(skip * 7); day <= lastDay; day = day.AddDays(7))
+        {
+            weeks.Add(day);
+            if ((lastDay - day).TotalDays < 7) break;
+        }
         return weeks;
     }
 
@@ -235,6 +251,7 @@ public abstract class EffectivenessPageModel : PageModel
         public int Id { get; set; }
         public string Title { get; set; } = string.Empty;
         public int ProjectId { get; set; }
+        public bool ActiveProject { get; set; }
         public string ProjectName { get; set; } = string.Empty;
         public int? AssigneeId { get; set; }
         public TaskAssigneeType AssigneeType { get; set; }

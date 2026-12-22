@@ -166,7 +166,8 @@ public sealed class PersonalDailySummaryService
 
                     var parts = new List<string>();
                     if (detailsByUser.TryGetValue(uid, out var details))
-                        parts.AddRange(details.Select(d => "【系统工作记录】\n" + d.ProjectSummary));
+                        parts.AddRange(details.Where(d => !manualNotes.Any(n => n.UserId == uid && WorkReportService.SameText(d.ProjectSummary, n.Content)))
+                            .Select(d => "【系统工作记录】\n" + d.ProjectSummary));
                     parts.AddRange(manualNotes.Where(n => n.UserId == uid).Select(n => $"【人工填写／校订 v{n.Revision}，成员自述】\n{n.Content}"));
                     parts.AddRange(projectDiaries.Where(r => r.ReporterId == uid).Select(r =>
                         (r.IsSystemGenerated ? "【系统项目日报】\n" : "【人工项目日报，成员自述】\n") + r.ReportContent));
@@ -511,7 +512,7 @@ public sealed class PersonalDailySummaryService
                 else if (isCreatedToday && task.CreatorId != user.Id)
                     changeTag = "【任务指派给我】"; // 别人创建，当天分配给我
                 else if (isUpdatedOnly && task.AssigneeId == user.Id && task.CreatorId == user.Id)
-                    changeTag = "【我更新】";
+                    changeTag = "【我创建并负责的任务有更新】";
                 else if (isUpdatedOnly && task.AssigneeId == user.Id)
                     changeTag = "【我负责的任务有更新】";
                 else
@@ -593,9 +594,9 @@ public sealed class PersonalDailySummaryService
             item.TaskGroupNotes = groupNotes;
 
             var comments = await _context.TaskComments.AsNoTracking()
-                .Where(comment => comment.AuthorId == user.Id
+                .Where(comment => comment.AuthorId == user.Id && !comment.IsAiGenerated
                     && comment.CreatedAt > start && comment.CreatedAt <= cutoff
-                    && comment.Task != null && comment.Task.ProjectId == project.Id)
+                    && comment.Task != null && !comment.Task.IsDeleted && comment.Task.ProjectId == project.Id)
                 .OrderByDescending(comment => comment.CreatedAt)
                 .Take(30)
                 .Select(comment => new { comment.Id, comment.TaskId, comment.Content, comment.CreatedAt, TaskTitle = comment.Task!.Title })
@@ -624,7 +625,7 @@ public sealed class PersonalDailySummaryService
             if (meetingIds.Count > 0)
             {
                 actionCountMap = await _context.MeetingActionItems.AsNoTracking()
-                    .Where(a => meetingIds.Contains(a.MeetingMinutesId))
+                    .Where(a => meetingIds.Contains(a.MeetingMinutesId) && (a.ProjectId ?? project.Id) == project.Id)
                     .GroupBy(a => a.MeetingMinutesId)
                     .Select(g => new { MeetingId = g.Key, Count = g.Count() })
                     .ToDictionaryAsync(x => x.MeetingId, x => x.Count, cancellationToken);
@@ -647,7 +648,10 @@ public sealed class PersonalDailySummaryService
             var actions = await _context.MeetingActionItems.AsNoTracking()
                 .Where(action => action.AssigneeId == user.Id
                     && action.CreatedAt > start && action.CreatedAt <= cutoff
-                    && action.MeetingMinutes != null && action.MeetingMinutes.ProjectId == project.Id)
+                    && action.MeetingMinutes != null && !action.MeetingMinutes.IsDeleted
+                    && (action.ProjectId ?? action.MeetingMinutes.ProjectId) == project.Id
+                    && (action.MeetingMinutes.ProjectId == project.Id || _context.MeetingMinutesProjects.Any(link =>
+                        link.MeetingMinutesId == action.MeetingMinutesId && link.ProjectId == project.Id)))
                 .OrderByDescending(action => action.CreatedAt)
                 .Take(30)
                 .Select(action => new
@@ -668,7 +672,9 @@ public sealed class PersonalDailySummaryService
             var createdActions = await (from action in _context.MeetingActionItems.AsNoTracking()
                                         join meeting in _context.MeetingMinutes.AsNoTracking()
                                             on action.MeetingMinutesId equals meeting.Id
-                                        where meeting.ProjectId == project.Id && !meeting.IsDeleted
+                                        where (action.ProjectId ?? meeting.ProjectId) == project.Id && !meeting.IsDeleted
+                                            && (meeting.ProjectId == project.Id || _context.MeetingMinutesProjects.Any(link =>
+                                                link.MeetingMinutesId == meeting.Id && link.ProjectId == project.Id))
                                             && meeting.CreatorId == user.Id
                                             && action.CreatedAt > start && action.CreatedAt <= cutoff
                                             // 避免和上面「指派给我」的重复

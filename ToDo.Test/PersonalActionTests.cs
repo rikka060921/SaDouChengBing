@@ -464,6 +464,52 @@ public sealed class PersonalActionTests
         Assert.Contains(card.Actions, a => a.Label == "查看原因并调整任务" && a.Url == $"/Tasks/Details/{task.Id}");
     }
 
+    [Fact]
+    public async Task SecondaryProject_UsesActualProjectForSupervisionAndMemberCards()
+    {
+        await using var db = await Fixture.CreateAsync();
+        var member = new ApplicationUser { UserName = "only-second", NormalizedUserName = "ONLY-SECOND" };
+        db.Context.Users.Add(member);
+        await db.Context.SaveChangesAsync();
+        var second = new Project { Name = "第二项目", CreatedByUserId = member.Id, LeaderUserId = member.Id };
+        db.Context.Project.Add(second);
+        await db.Context.SaveChangesAsync();
+        var task = new ToDoTask { Title = "第二项目任务", ProjectId = second.Id, CreatorId = member.Id,
+            AssigneeId = member.Id, Status = TaskStatus.InProgress, EndTime = Now.AddHours(-1) };
+        db.Context.Add(task);
+        await db.Context.SaveChangesAsync();
+        var action = await db.MeetingAsync(task);
+        action.ProjectId = second.Id;
+        action.AssigneeId = member.Id;
+        db.Context.MeetingMinutesProjects.AddRange(
+            new MeetingMinutesProject { MeetingMinutesId = action.MeetingMinutesId, ProjectId = db.Project.Id, IsPrimary = true },
+            new MeetingMinutesProject { MeetingMinutesId = action.MeetingMinutesId, ProjectId = second.Id });
+        await db.Context.SaveChangesAsync();
+        await new MeetingActionSupervisionService(db.Context).RunAsync(Now);
+        Assert.Equal(MeetingActionSupervisionStatus.Overdue, action.SupervisionStatus);
+        var evt = await db.Context.MeetingActionSupervisionEvents.SingleAsync();
+        Assert.Equal(second.Id, evt.ProjectId);
+        Assert.Equal(task.Id, evt.TaskId);
+        var card = Assert.Single(await db.Actions.GetAsync(member, Now));
+        Assert.Equal(second.Name, card.ProjectName);
+        Assert.Contains(card.Actions, a => a.Label == "查看会议承诺");
+        Assert.Empty(await db.Actions.GetAsync(db.Leader, Now));
+    }
+
+    [Fact]
+    public async Task Archive_RemovesFailedAgentFromActionCenterWithoutDeletingHistory()
+    {
+        await using var db = await Fixture.CreateAsync();
+        var task = await db.TaskAsync(agent: true);
+        task.AgentExecutionStatus = AgentTaskExecutionStatus.Failed;
+        await db.WorkAsync(task, AgentWorkItemStatus.Failed);
+        Assert.Single(await db.Actions.GetAsync(db.Leader, Now));
+        db.Project.Status = ProjectStatus.Archived;
+        await db.Context.SaveChangesAsync();
+        Assert.Empty(await db.Actions.GetAsync(db.Leader, Now));
+        Assert.Equal(AgentWorkItemStatus.Failed, (await db.Context.AgentWorkItems.SingleAsync()).Status);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly SqliteConnection connection;

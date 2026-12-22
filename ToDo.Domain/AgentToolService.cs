@@ -495,7 +495,7 @@ public class AgentToolService
         if (call.ReviewMode == AgentToolReviewMode.AiReview)
         {
             await _sessions.AddToolMessageAsync(session, call.ToolName, $"中风险操作已进入独立 AI 审核 #{request.Id}，审核完成前不会写入");
-            var review = await _riskPolicy.ReviewAsync(descriptor, summary, request.PayloadJson, cancellationToken);
+            var review = await _riskPolicy.ReviewAsync(descriptor, summary, request.PayloadJson, cancellationToken, session);
             call.ReviewReason = review.Reason;
             await _context.SaveChangesAsync(cancellationToken);
             await _approvals.ResolveAutomatedReviewAsync(request.Id, review, cancellationToken);

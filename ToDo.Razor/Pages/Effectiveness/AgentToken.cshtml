@@ -123,8 +123,8 @@
     <div class="agent-token-kpi">
         <div class="k">估算费用</div>
         <div class="v">@(Model.EstimatedCost?.ToString("N6") ?? "—")</div>
-        <div class="d">已计价 @Model.CostSamples / @Model.SessionCount 个会话</div>
-        <div class="small text-muted">按生成时配置的单价估算，不等同于账单</div>
+        <div class="d">有费用记录 @Model.CostSamples / @Model.SessionCount 个会话</div>
+        <div class="small text-muted">按调用时单价估算，不等同于账单。<a href="#details">按任务和模型查看 →</a></div>
     </div>
     <div class="agent-token-kpi">
         <div class="k">输入缓存命中率</div>
@@ -137,7 +137,7 @@
 {
     <p class="text-muted">所选范围内没有数字员工会话。可切换项目或扩大日期范围。</p>
 }
-else if (Model.CostSamples < Model.SessionCount || Model.CompleteSamples < Model.SessionCount)
+else if (Model.PartialCosts > 0 || Model.CostSamples < Model.SessionCount || Model.CompleteSamples < Model.SessionCount)
 {
     <p class="text-muted small">部分记录没有用量或费用，只合计已记录的数据。“—”不是零费用。请管理员检查模型用量返回及输入、输出单价。</p>
 }
@@ -157,7 +157,7 @@ else if (Model.CostSamples < Model.SessionCount || Model.CompleteSamples < Model
     <div class="cap"><b>数字员工与模型</b><span>多轮会话归入最后记录的模型</span></div>
     <div class="table-responsive">
         <table class="table align-middle text-nowrap mb-0">
-            <thead><tr><th>数字员工</th><th>模型</th><th>会话数</th><th>输入 Token</th><th>输出 Token</th><th>估算费用</th><th>已计价会话</th></tr></thead>
+            <thead><tr><th>数字员工</th><th>模型</th><th>会话数</th><th>输入 Token</th><th>输出 Token</th><th>估算费用</th><th>有费用记录</th></tr></thead>
             <tbody>
             @foreach (var row in Model.Rows)
             {
@@ -169,6 +169,55 @@ else if (Model.CostSamples < Model.SessionCount || Model.CompleteSamples < Model
         </table>
     </div>
 </section>
+<section id="details" class="agent-token-card mt-3 p-3">
+    <h3 class="h6 fw-semibold">任务与模型费用明细</h3>
+    <p class="small text-muted">按会话估算费用从高到低排列。展开查看各阶段的调用次数；历史会话未记录的分项不反推。未计价的调用不计入合计。</p>
+    @if (Model.CostDetails.Count == 0)
+    {
+        <p class="small text-muted">所选范围内没有费用明细。</p>
+    }
+    @foreach (var s in Model.CostDetails)
+    {
+        <article class="border-top py-2 small">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="text-muted">@s.Started.ToString("yyyy-MM-dd HH:mm") · @s.Name</span>
+                @if (s.Title != null)
+                {
+                    <a asp-page="/Tasks/Details" asp-route-id="@s.TaskId">@s.Title</a>
+                }
+                else { <span>@(s.TaskId == null ? "独立会话" : "无可查看任务")</span> }
+                <strong class="ms-auto">估算 @(s.Cost?.ToString("N6") ?? "—")</strong>
+            </div>
+            <details class="mt-1">
+                <summary>@AgentTokenModel.ModelLabel(s) · 输入 @(s.Input?.ToString("N0") ?? "—") / 输出 @(s.Output?.ToString("N0") ?? "—") Token
+                    @if (s.Stages.Any(x => x.Priced != x.Calls)) { <span class="text-warning-emphasis">含未计价调用</span> }
+                </summary>
+                @if (s.Stages.Count == 0 || AgentTokenModel.ModelLabel(s) == "含未分项用量")
+                {
+                    <p class="text-muted my-1">此会话含历史未分项数据，以会话总计为准。</p>
+                }
+                @if (s.Stages.Count > 0)
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm my-1">
+                            <thead><tr><th>阶段</th><th>模型</th><th>已计价 / 调用</th><th>输入</th><th>输出</th><th>估算费用</th></tr></thead>
+                            <tbody>
+                                @foreach (var stage in s.Stages)
+                                {
+                                    <tr><td>@stage.Name</td><td>@stage.Model</td><td>@stage.Priced / @stage.Calls</td>
+                                        <td>@(stage.Input?.ToString("N0") ?? "—")</td><td>@(stage.Output?.ToString("N0") ?? "—")</td>
+                                        <td>@(stage.Cost?.ToString("N6") ?? "—")</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </details>
+        </article>
+    }
+    <partial name="_AgentDetailsPager" model="Model" />
+</section>
+
 @section Scripts {
 	<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
 	<script>

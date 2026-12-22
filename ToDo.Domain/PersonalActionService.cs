@@ -23,12 +23,11 @@ public sealed class PersonalActionService(ApplicationDbContext context, Approval
     {
         if (user.IsDeleted || user.Status != UserStatus.Active) return [];
         var systemAdmin = user.Role == UserRole.systemAdmin;
-        var projects = await context.Project.AsNoTracking().Where(p => !p.IsDeleted
+        var projects = await context.Project.AsNoTracking().Where(p => !p.IsDeleted && p.Status == ProjectStatus.Active
             && (systemAdmin || p.LeaderUserId == user.Id
                 || context.ProjectUsers.Any(m => m.ProjectId == p.Id && m.UserId == user.Id)))
             .ToListAsync(ct);
         var projectIds = projects.Select(p => p.Id).ToList();
-        var activeIds = projects.Where(p => p.Status == ProjectStatus.Active).Select(p => p.Id).ToHashSet();
         var adminIds = await context.ProjectUsers.AsNoTracking()
             .Where(m => projectIds.Contains(m.ProjectId) && m.UserId == user.Id && m.ProjectRole == (int)ProjectRole.Admin)
             .Select(m => m.ProjectId).ToListAsync(ct);
@@ -91,7 +90,7 @@ public sealed class PersonalActionService(ApplicationDbContext context, Approval
 
         var receipts = await context.AgentDeliveryReceipts.AsNoTracking().Where(r => taskIds.Contains(r.TaskId))
             .OrderByDescending(r => r.Id).ToListAsync(ct);
-        foreach (var task in tasks.Where(t => activeIds.Contains(t.ProjectId) && t.AssigneeType == TaskAssigneeType.Human
+        foreach (var task in tasks.Where(t => t.AssigneeType == TaskAssigneeType.Human
             && t.Status == TaskStatus.InProgress && t.ReworkCount > 0
             && (t.AssigneeId == user.Id || (t.AssigneeId == null && t.CreatorId == user.Id))))
             TaskSignal(task, $"成果被打回返工，请按审核意见修改后重新提交（累计 {task.ReworkCount} 次）。",
@@ -128,15 +127,20 @@ public sealed class PersonalActionService(ApplicationDbContext context, Approval
 
         var actions = await context.MeetingActionItems.AsNoTracking().Include(a => a.MeetingMinutes)
             .Where(a => a.MeetingMinutes != null && !a.MeetingMinutes.IsDeleted
-                && activeIds.Contains(a.MeetingMinutes.ProjectId)
-                && (!a.ProjectId.HasValue || activeIds.Contains(a.ProjectId.Value))
+                && !a.MeetingMinutes.Project.IsDeleted && a.MeetingMinutes.Project.Status == ProjectStatus.Active
+                && (projectIds.Contains(a.ProjectId ?? a.MeetingMinutes.ProjectId)
+                    || (!a.IsConfirmed && projectIds.Contains(a.MeetingMinutes.ProjectId)))
+                && (!a.ProjectId.HasValue || a.ProjectId == a.MeetingMinutes.ProjectId
+                    || context.MeetingMinutesProjects.Any(link => link.MeetingMinutesId == a.MeetingMinutesId && link.ProjectId == a.ProjectId))
                 && !context.MeetingMinutesProjects.Any(link => link.MeetingMinutesId == a.MeetingMinutesId
                     && context.Project.Any(p => p.Id == link.ProjectId && (p.IsDeleted || p.Status == ProjectStatus.Archived)))).ToListAsync(ct);
         foreach (var group in actions.Where(a => !a.IsConfirmed && a.SyncStatus.StartsWith("待确认")
-            && managed.Contains(a.MeetingMinutes!.ProjectId)).GroupBy(a => a.MeetingMinutesId))
+            && (managed.Contains(a.MeetingMinutes!.ProjectId) || adminIds.Contains(a.ProjectId ?? a.MeetingMinutes.ProjectId)))
+            .GroupBy(a => a.MeetingMinutesId))
         {
             var meeting = group.First().MeetingMinutes!;
-            signals.Add(new($"meeting:{meeting.Id}", meeting.MeetingTitle, names[meeting.ProjectId],
+            var projectId = managed.Contains(meeting.ProjectId) ? meeting.ProjectId : group.First().ProjectId!.Value;
+            signals.Add(new($"meeting:{meeting.Id}", meeting.MeetingTitle, names[projectId],
                 $"有 {group.Count()} 项会议任务建议尚未确认写入。", "你有该项目的任务写入确认权限",
                 group.Min(a => a.CreatedAt), group.Min(a => a.Deadline), false,
                 new("核对会议任务建议", $"/MeetingMinutes/Details/{meeting.Id}")));
@@ -146,30 +150,31 @@ public sealed class PersonalActionService(ApplicationDbContext context, Approval
             && (!a.NextCheckpointAt.HasValue || a.NextCheckpointAt <= now)))
         {
             var meeting = item.MeetingMinutes!;
+            var effectiveId = item.ProjectId ?? meeting.ProjectId;
             var task = item.MatchedTaskId.HasValue ? taskMap.GetValueOrDefault(item.MatchedTaskId.Value) : null;
             // 有关联但已结束/删除/不可访问的任务不再作为未关联任务反复催办。
             if (item.MatchedTaskId.HasValue && task == null) continue;
-            if (task != null && task.ProjectId != meeting.ProjectId) continue;
+            if (task != null && task.ProjectId != effectiveId) continue;
             // 审批由真实的审批请求及其权限单独负责；不能再把申请人当成解锁人。
             if (task?.AgentExecutionStatus == AgentTaskExecutionStatus.WaitingApproval) continue;
             var state = MeetingActionSupervisionService.EvaluateAttention(item, task, now);
             if (!MeetingActionSupervisionService.NeedsAttention(state.Status)) continue;
             if (state.Status is MeetingActionSupervisionStatus.PendingLink or MeetingActionSupervisionStatus.NeedsDefinition
-                && !managed.Contains(meeting.ProjectId) && task?.CreatorId != user.Id) continue;
-            if (!(managed.Contains(meeting.ProjectId) || item.AssigneeId == user.Id
+                && !managed.Contains(effectiveId) && task?.CreatorId != user.Id) continue;
+            if (!(managed.Contains(effectiveId) || item.AssigneeId == user.Id
                 || task?.CreatorId == user.Id || task?.ReviewerId == user.Id
                 || (task?.AssigneeType == TaskAssigneeType.Human && task.AssigneeId == user.Id))) continue;
             // AI 正常工作时的临期提示不是人工待办；只有逾期/缺条件/失败才接管。
             if (task?.AssigneeType == TaskAssigneeType.DigitalEmployee && state.Status == MeetingActionSupervisionStatus.DueSoon) continue;
             signals.Add(new(task == null ? $"meeting:{meeting.Id}" : $"task:{task.Id}", task?.Title ?? meeting.MeetingTitle,
-                names[meeting.ProjectId], state.Message, ManagerOr("你负责这项会议承诺", meeting.ProjectId),
+                names[effectiveId], state.Message, ManagerOr("你负责这项会议承诺", effectiveId),
                 item.CreatedAt, task?.EndTime ?? item.Deadline,
                 state.Status == MeetingActionSupervisionStatus.Blocked && state.EscalationLevel >= 3,
                 new("查看会议承诺", $"/MeetingMinutes/Details/{meeting.Id}")));
         }
 
         // 普通人工任务的临期/逾期也能在同一入口处理，不复制全部任务看板。
-        foreach (var task in tasks.Where(t => activeIds.Contains(t.ProjectId) && t.EndTime.HasValue && t.EndTime <= now.AddHours(24)
+        foreach (var task in tasks.Where(t => t.EndTime.HasValue && t.EndTime <= now.AddHours(24)
             && t.Status != TaskStatus.PendingConfirmation && t.AgentExecutionStatus != AgentTaskExecutionStatus.WaitingApproval))
         {
             if (actions.Any(a => a.IsConfirmed && a.MatchedTaskId == task.Id

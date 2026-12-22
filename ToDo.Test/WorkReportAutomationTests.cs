@@ -462,6 +462,101 @@ public class WorkReportAutomationTests
         Assert.Empty(member.TotalSummary);
     }
 
+    [Fact]
+    public async Task OrganizedDrafts_UseOnlyProjectDetailsAndOwnActivity_ConfirmOneWithoutOverwritingOriginal()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var today = AppTime.Today;
+        db.ProjectUsers.Add(new ProjectUser { ProjectId = 20, UserId = 2, ProjectRole = (int)ProjectRole.Member });
+        var summary = new DailyWorkSummary { UserId = 2, SummaryDate = today, SummaryStatus = 1,
+            TotalSummary = "跨项目私人内容", EditedSummary = "修订版不共享", HumanRevision = 2 };
+        db.DailyWorkSummaries.Add(summary);
+        db.ToDoTasks.AddRange(new ToDoTask { ProjectId = 20, CreatorId = 2, Title = "B项目工作", CreatedAt = today },
+            new ToDoTask { ProjectId = 20, CreatorId = 3, AssigneeId = 2, Title = "他人创建，不归因", CreatedAt = today });
+        await db.SaveChangesAsync();
+        db.DailyProjectSummaryDetails.Add(new DailyProjectSummaryDetail { ProjectId = 10, DailySummaryId = summary.Id,
+            ProjectName = "A项目", ProjectSummary = "完成界面验收\n仍需复查" });
+        await db.SaveChangesAsync();
+
+        var drafts = await DailyProjectDraft.LoadAsync(db, 2, today, default);
+        var a = Assert.Single(drafts, d => d.ProjectId == 10);
+        var b = Assert.Single(drafts, d => d.ProjectId == 20);
+        Assert.Equal("完成界面验收\n仍需复查", a.InitialText);
+        Assert.Contains("B项目工作", b.InitialText);
+        Assert.DoesNotContain("他人创建", b.InitialText);
+        Assert.Empty(db.DailyReportSupplements);
+        Assert.Equal(0, f.AI.Calls);
+        await f.Reports.ConfirmProjectNotesAsync(2, today, [new(10, a.InitialText.ReplaceLineEndings("\r\n"), 0)]);
+        Assert.Equal(10, Assert.Single(db.DailyReportSupplements).ProjectId);
+        Assert.Equal("修订版不共享", summary.EditedSummary);
+        Assert.Equal(2, summary.HumanRevision);
+        await f.Reports.GenerateWeeklyAsync(3, 10, today, today);
+        Assert.Equal(1, f.AI.Prompt.Split("完成界面验收").Length - 1);
+        Assert.DoesNotContain("跨项目私人内容", f.AI.Prompt);
+        Assert.DoesNotContain("修订版不共享", f.AI.Prompt);
+        Assert.DoesNotContain("B项目工作", f.AI.Prompt);
+        await f.Reports.SavePersonalNoteAsync(2, 10, today, "人工修订", 1);
+        var next = Assert.Single(await DailyProjectDraft.LoadAsync(db, 2, today, default), d => d.ProjectId == 10);
+        Assert.Equal("人工修订", next.InitialText);
+        Assert.Equal(a.Records, next.Records);
+    }
+
+    [Fact]
+    public async Task OrganizedDrafts_ReuseOnlyPersonalProgressOnThatDateWithoutOtherCommentBodies()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var date = AppTime.Today.AddDays(-1);
+        var task = new ToDoTask { ProjectId = 10, CreatorId = 3, Title = "核对按钮", CreatedAt = date.AddDays(-1) };
+        db.ToDoTasks.Add(task);
+        await db.SaveChangesAsync();
+        TaskComment Comment(string text, int author = 2, bool ai = false, int days = 0) => new()
+        {
+            TaskId = task.Id, AuthorId = author, Content = text, IsAiGenerated = ai, CreatedAt = date.AddDays(days)
+        };
+        db.TaskComments.AddRange(Comment("进展更新：已修好筛选按钮"), Comment("提交验收：移动端也已验证"),
+            Comment("普通讨论正文"), Comment("进展更新：他人进度", author: 3),
+            Comment("提交验收：机器人代发", ai: true), Comment("进展更新：次日记录", days: 1));
+        await db.SaveChangesAsync();
+        var draft = Assert.Single(await DailyProjectDraft.LoadAsync(db, 2, date, default));
+        Assert.Contains("已修好筛选按钮", draft.InitialText);
+        Assert.Contains("移动端也已验证", draft.InitialText);
+        Assert.DoesNotContain("普通讨论正文", draft.InitialText);
+        Assert.DoesNotContain("他人进度", draft.InitialText);
+        Assert.DoesNotContain("机器人代发", draft.InitialText);
+        Assert.DoesNotContain("次日记录", draft.InitialText);
+        Assert.Empty(db.DailyReportSupplements);
+    }
+
+    [Fact]
+    public async Task OrganizedDrafts_RejectScopeChangesDuplicatesAndStaleVersionsWithoutPartialWrites()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var db = f.Context;
+        var day = AppTime.Today;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => f.Reports.ConfirmProjectNotesAsync(2, day,
+            [new(10, "草稿A", 0), new(20, "草稿B", 0)]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Reports.ConfirmProjectNotesAsync(2, day, []));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Reports.ConfirmProjectNotesAsync(2, day,
+            [new(10, "草稿A", 0), new(10, "重复", 0)]));
+        Assert.Empty(db.DailyReportSupplements);
+        db.ProjectUsers.Add(new ProjectUser { ProjectId = 20, UserId = 2, ProjectRole = (int)ProjectRole.Member });
+        await db.SaveChangesAsync();
+        await f.Reports.SavePersonalNoteAsync(2, 20, day, "其他窗口更新", 0);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Reports.ConfirmProjectNotesAsync(2, day,
+            [new(10, "草稿A", 0), new(20, "草稿B", 0)]));
+        await db.SaveChangesAsync();
+        Assert.Equal("其他窗口更新", Assert.Single(db.DailyReportSupplements).Content);
+        Assert.Single(db.ChangeLogs.Where(l => l.OperationTarget == OperationTarget.日报));
+        var notes = await f.Reports.ConfirmProjectNotesAsync(2, day, [new(10, "草稿A", 0), new(20, "草稿B", 1)]);
+        Assert.Equal(2, notes.Count);
+        await f.Reports.ConfirmProjectNotesAsync(2, day, [new(10, "草稿A", 1), new(20, "草稿B", 2)]);
+        Assert.Equal(3, db.DailyReportSupplements.Count());
+        Assert.Equal(3, db.ChangeLogs.Count(l => l.OperationTarget == OperationTarget.日报));
+        Assert.Equal(0, f.AI.Calls);
+    }
+
     public class LocalAI : DispatchProxy
     {
         public int Calls;

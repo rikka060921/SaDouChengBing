@@ -51,7 +51,8 @@ public class AgentExecutionService
         bool allowBusinessTools = true,
         bool allowWebSearch = false,
         int? agentVersion = null,
-        Func<AiSession, CancellationToken, Task>? onSessionStarted = null)
+        Func<AiSession, CancellationToken, Task>? onSessionStarted = null,
+        bool isPlanning = false)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             throw new ArgumentException("Agent 指令不能为空", nameof(prompt));
@@ -94,7 +95,7 @@ public class AgentExecutionService
             maxOutputTokens,
             allowAutoCompletionComment,
             allowBusinessTools,
-            allowWebSearch);
+            allowWebSearch, isPlanning);
     }
 
     public async Task<(AiSession Session, string Response)> ContinueAsync(
@@ -172,7 +173,8 @@ public class AgentExecutionService
         int? maxOutputTokens = null,
         bool allowAutoCompletionComment = true,
         bool allowBusinessTools = true,
-        bool allowWebSearch = false)
+        bool allowWebSearch = false,
+        bool isPlanning = false)
     {
         try
         {
@@ -197,7 +199,7 @@ public class AgentExecutionService
             var systemContext = await BuildSystemContextAsync(definition, session, userId, cancellationToken);
             var conversationPrompt = await BuildConversationPromptAsync(
                 definition,
-                session.Id,
+                session,
                 systemContext,
                 cancellationToken,
                 allowBusinessTools, allowWebSearch, allowedTools);
@@ -223,6 +225,7 @@ public class AgentExecutionService
                 },
                 cancellationToken);
             stopwatch.Stop();
+            AgentUsageDetails.RecordCall(session, completion, isPlanning ? "规划" : "执行", stopwatch.ElapsedMilliseconds);
             var rawResponse = completion.Content;
             AgentActionProcessingResult processed;
             if (!allowBusinessTools && !allowWebSearch)
@@ -265,15 +268,7 @@ public class AgentExecutionService
 
             if (isTaskAssistance && !await TaskAssistanceService.CanAccessSessionAsync(_context, session, userId!.Value, false, cancellationToken))
                 throw new UnauthorizedAccessException("AI 协助权限已变更，本次结果不再提供");
-            AgentUsageDetails.Record(session, completion);
-            await _sessions.CompleteTurnAsync(
-                session,
-                processed.CleanResponse,
-                completion.InputTokens,
-                completion.OutputTokens,
-                stopwatch.ElapsedMilliseconds,
-                completion.EstimatedCost,
-                completion.ModelName);
+            await _sessions.CompleteTurnAsync(session, processed.CleanResponse, modelName: completion.ModelName);
             await _eventBus.PublishAsync(
                 "ai.session.turn.completed",
                 new
@@ -322,7 +317,7 @@ public class AgentExecutionService
 
     private async Task<string> BuildConversationPromptAsync(
         AgentDefinition definition,
-        int sessionId,
+        AiSession session,
         string systemContext,
         CancellationToken cancellationToken,
         bool allowBusinessTools, bool allowWebSearch, IReadOnlySet<string>? allowedTools = null)
@@ -333,7 +328,7 @@ public class AgentExecutionService
         // ② 同一任务相关历史过长时，先做精简摘要再使用，过滤无关对话，控制 token 占用。
         var windowSize = Math.Clamp(definition.MaxTurns * 6 + 30, 40, 200);
         var window = await _context.AiSessionMessages.AsNoTracking()
-            .Where(item => item.AiSessionId == sessionId)
+            .Where(item => item.AiSessionId == session.Id)
             .OrderByDescending(item => item.CreatedAt)
             .Take(windowSize)
             .ToListAsync(cancellationToken);
@@ -357,7 +352,7 @@ public class AgentExecutionService
         }
         else
         {
-            var (related, summary) = await AnalyzeRelatedHistoryAsync(window, currentQuery, cancellationToken);
+            var (related, summary) = await AnalyzeRelatedHistoryAsync(session, window, currentQuery, cancellationToken);
             relatedMessages = related;
             summaryText = summary;
         }
@@ -412,6 +407,7 @@ public class AgentExecutionService
     /// 分析失败时回退为窗口内原文全量带入，保证 Agent 主流程不中断。
     /// </summary>
     private async Task<(List<AiSessionMessage> Related, string Summary)> AnalyzeRelatedHistoryAsync(
+        AiSession session,
         List<AiSessionMessage> window,
         string currentQuery,
         CancellationToken cancellationToken)
@@ -439,11 +435,14 @@ public class AgentExecutionService
                 $"2. 对保留的相关历史：若内容很长，提炼关键信息（任务背景、已确认结论、关键数据、工具执行结果）做精简摘要，过滤闲聊与冗余细节；若内容很短可原文直接使用，则摘要留空字符串；\n" +
                 $"3. 只输出纯JSON，不要任何解释或markdown：{{\"relatedCount\": <从末尾向前数属于当前主题的消息条数，最小1，最大不超过历史总条数>, \"summary\": \"相关历史的精简摘要；相关历史很短无需摘要时填空字符串\"}}";
 
-            var response = await _aiService.GetChatCompletionAsync(
+            var timer = Stopwatch.StartNew();
+            var analysis = await _aiService.GetChatCompletionWithUsageAsync(
                 prompt,
                 new AIChatOptions { Temperature = 0, MaxTokens = 2000, TimeoutSeconds = 60 },
                 cancellationToken);
 
+            AgentUsageDetails.RecordCall(session, analysis, "上下文分析", timer.ElapsedMilliseconds);
+            var response = analysis.Content;
             var jsonStart = response.IndexOf('{');
             var jsonEnd = response.LastIndexOf('}');
             if (jsonStart < 0 || jsonEnd <= jsonStart)

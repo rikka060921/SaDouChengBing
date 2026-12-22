@@ -112,11 +112,7 @@ public sealed class AgentAutomaticAcceptanceService(ApplicationDbContext context
                 待核对数据：
                 {{evidence}}
                 """, new AIChatOptions { Temperature = 0, MaxTokens = 1600, TimeoutSeconds = 45 }, ct);
-            session.DurationMilliseconds += reviewTimer.ElapsedMilliseconds;
-            AgentUsageDetails.Record(session, review);
-            if (review.InputTokens.HasValue) session.InputTokens = (session.InputTokens ?? 0) + review.InputTokens.Value;
-            if (review.OutputTokens.HasValue) session.OutputTokens = (session.OutputTokens ?? 0) + review.OutputTokens.Value;
-            if (review.EstimatedCost.HasValue) session.EstimatedCost = (session.EstimatedCost ?? 0) + review.EstimatedCost.Value;
+            AgentUsageDetails.RecordCall(session, review, "自动验收", reviewTimer.ElapsedMilliseconds);
             if (review.ToolCalls.Count != 0 || review.FinishReason is "length" or "max_tokens") return Manual("复核未正常输出完整结论");
             if (!await HasAccessAsync(work, ct)) return Manual("复核期间项目权限发生变化");
             var latestSource = await sources.BuildAsync(agent, session, work.RequestedByUserId, ct, recordAudit: false, includeInstructions: false);

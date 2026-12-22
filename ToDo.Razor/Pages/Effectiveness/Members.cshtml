@@ -39,7 +39,7 @@
     <div class="eff-kpi"><div class="k">@(Model.MemberId.HasValue ? "成员综合评分" : "团队综合评分")</div><div class="v">@(Model.TeamScore?.ToString("0.0") ?? "—")<small>分</small></div><div class="d">按当前五维权重实时计算</div></div>
     <div class="eff-kpi"><div class="k">人均闭环任务</div><div class="v">@Model.AverageClosed<small>项</small></div><div class="d">完成时间位于所选区间</div></div>
     <div class="eff-kpi"><div class="k">任务返工率</div><div class="v">@Model.TeamReworkRate<small>%</small></div><div class="d">待审核或完成后被重新打开</div></div>
-    <div class="eff-kpi"><div class="k">评价覆盖人数</div><div class="v">@Model.CoveredMembers<small>/ @Model.DisplayRows.Count 人</small></div><div class="d">会议数据共 @Model.MeetingCount 场@(Model.CacheOnlyMeetingCount > 0 ? $"（含缓存 {Model.CacheOnlyMeetingCount} 场未导入纪要）" : string.Empty)</div></div>
+    <div class="eff-kpi"><div class="k">评价覆盖人数</div><div class="v">@Model.CoveredMembers<small>/ @Model.DisplayRows.Count 人</small></div><div class="d">会议数据共 @Model.MeetingCount 场 · 仅项目纪要</div></div>
 </div>
 
 <div class="eff-grid">
@@ -68,7 +68,7 @@
                         <td>@(row.OnTimeScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">@(row.OnTimeRate.HasValue ? $"按期 {row.OnTimeRate.Value:0.0}%" : "无截止任务")</small></td>
                         <td>@(row.QualityScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">返工 @row.ReworkCount 次（@row.ReworkRate%）</small></td>
                         <td>@(row.CollaborationScore?.ToString("0.0") ?? "—")<small class="d-block text-muted">评论 @row.Comments 条</small></td>
-                        <td>@(row.ResponseScore?.ToString("0.0") ?? "—")<small class="d-block text-muted" title="参会率只统计有会议纪要或腾讯转写缓存、可判断参会的会议；既无纪要也无转写的会议不计入分母">参会 @row.MeetingsAttended/@row.MeetingsTotal · 发言 @row.Speeches 次</small></td>
+                        <td>@(row.ResponseScore?.ToString("0.0") ?? "—")<small class="d-block text-muted" title="仅统计已关联可见项目的会议纪要，不使用独立的腾讯录制缓存">参会 @row.MeetingsAttended/@row.MeetingsTotal · 发言 @row.Speeches 次</small></td>
                         <td>@row.Coverage / 5</td>
                         <td><strong>@(row.Score?.ToString("0.0") ?? "数据不足")</strong></td>
                     </tr>

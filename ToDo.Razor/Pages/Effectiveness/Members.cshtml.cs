@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using System.Text.RegularExpressions;
 using ToDo.Context;
 using ToDo.Domain;
-using ToDo.Domain.Dto;
 using ToDo.Entities;
 using TaskStatus = ToDo.Entities.TaskStatus;
 
@@ -12,7 +11,6 @@ namespace ToDo.Razor.Pages.Effectiveness;
 
 public class MembersModel : EffectivenessPageModel
 {
-    private readonly ITencentMeetingLocalCliService _tencentCliService;
     private static readonly Regex SpeakerMarkerRegex = new(
         @"(?<pre>^|[\r\n。！？；，,.!?;：:\s])(?<speaker>[\p{IsCJKUnifiedIdeographs}A-Za-z·]{2,12})[ \t]*[：:]",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline);
@@ -24,9 +22,8 @@ public class MembersModel : EffectivenessPageModel
         "参会人", "参会人员", "与会人员", "与会人", "出席人员", "出席人", "参加人员", "参加人"
     };
 
-    public MembersModel(ApplicationDbContext context, UserManager<ApplicationUser> userManager, ITencentMeetingLocalCliService tencentCliService) : base(context, userManager)
+    public MembersModel(ApplicationDbContext context, UserManager<ApplicationUser> userManager) : base(context, userManager)
     {
-        _tencentCliService = tencentCliService;
     }
 
     protected override bool ApplySelectedMemberToTasks => false;
@@ -57,7 +54,6 @@ public class MembersModel : EffectivenessPageModel
     public double TeamReworkRate { get; private set; }
     public int CoveredMembers { get; private set; }
     public int MeetingCount { get; private set; }
-    public int CacheOnlyMeetingCount { get; private set; }
     public string WeightSummary => $"完成量 {WCompletion}、按时 {WOnTime}、质量 {WQuality}、协作 {WCollaboration}、响应 {WResponse}（参会 {WAttend} / 发言 {WSpeech}，{SpeechTarget} 次发言满分）";
 
     public async Task<IActionResult> OnGetAsync()
@@ -96,7 +92,7 @@ public class MembersModel : EffectivenessPageModel
         // 会议口径：有转写、清洗正文、手工录入内容或会议内容任一非空即可（草稿也可以计入），不再要求纪要已确认
         var meetingQuery = Context.MeetingMinutes.AsNoTracking()
             .Where(meeting => !meeting.IsDeleted
-                && (projectIds.Contains(meeting.ProjectId)
+                && ((!meeting.MeetingProjects.Any() && projectIds.Contains(meeting.ProjectId))
                     || meeting.MeetingProjects.Any(link => projectIds.Contains(link.ProjectId)))
                 && ((meeting.TranscriptText != null && meeting.TranscriptText != string.Empty)
                     || (meeting.CleanContent != null && meeting.CleanContent != string.Empty)
@@ -108,6 +104,8 @@ public class MembersModel : EffectivenessPageModel
             .Select(meeting => new MeetingActivitySource
             {
                 Id = meeting.Id,
+                ProjectId = meeting.ProjectId,
+                LinkedIds = meeting.MeetingProjects.Select(link => link.ProjectId).ToList(),
                 MeetingTitle = meeting.MeetingTitle,
                 MeetingDate = meeting.MeetingDate,
                 TencentRecordFileIds = meeting.TencentRecordFileIds,
@@ -118,22 +116,22 @@ public class MembersModel : EffectivenessPageModel
                 AiSummary = meeting.AiSummary
             }).ToListAsync();
 
-        // 会议场次以腾讯录制文件编号为唯一计数单位：纪要 ∪ 本地缓存，按单个编号去重。
-        // 缓存里的会议没有项目归属，仅在“全部项目”视图下补充，避免按项目筛选时被错误归属。
-        var cachedMeetings = ProjectId.HasValue
-            ? new List<TencentMeetDailyItem>()
-            : await _tencentCliService.ReadCachedDailyMeetListsAsync(
-                IsAllHistory ? null : RangeStart,
-                IsAllHistory ? null : RangeEnd);
-        var meetingUnits = await BuildMeetingUnits(meetings, cachedMeetings);
-        MeetingCount = meetingUnits.Count;
-        CacheOnlyMeetingCount = meetingUnits.Count(unit => unit.FromCache);
-        // 只有来自纪要的会议才能判断参会，缓存补充的会议不计入参会率分母，避免把“未知”当成“未参会”
-        var attendanceTotal = meetingUnits.Count(unit => unit.AttendanceEligible);
+        // 无项目归属的本机录制缓存无法判断访问范围，不参与团队评分。
+        MeetingCount = BuildMeetingUnits(meetings).Count;
+        var memberships = await Context.ProjectUsers.AsNoTracking().Where(p => projectIds.Contains(p.ProjectId))
+            .Select(p => new { p.UserId, p.ProjectId }).ToListAsync();
+        var leaders = await Context.Project.AsNoTracking().Where(p => projectIds.Contains(p.Id))
+            .Select(p => new { UserId = p.LeaderUserId, ProjectId = p.Id }).ToListAsync();
+        var byMember = memberships.Concat(leaders).ToLookup(m => m.UserId, m => m.ProjectId);
 
         foreach (var user in users.OrderBy(user => aliases[user.Id].FirstOrDefault() ?? user.Id.ToString()))
         {
-            var assigned = Tasks.Where(task => task.AssigneeType == TaskAssigneeType.Human && task.AssigneeId == user.Id).ToList();
+            var memberProjects = byMember[user.Id].ToHashSet();
+            var meetingUnits = BuildMeetingUnits(meetings.Where(m => m.LinkedIds.Count > 0
+                ? m.LinkedIds.Any(memberProjects.Contains) : memberProjects.Contains(m.ProjectId)).ToList());
+            var attendanceTotal = meetingUnits.Count;
+            var assigned = Tasks.Concat(CompletedInRange).DistinctBy(t => t.Id)
+                .Where(task => task.AssigneeType == TaskAssigneeType.Human && task.AssigneeId == user.Id).ToList();
             var completed = assigned.Where(task => task.Status == TaskStatus.Completed && InSelectedRange(CompletionAt(task))).ToList();
             var completedWithDeadline = completed.Where(task => task.EndTime.HasValue).ToList();
             var onTimeCount = completedWithDeadline.Count(task => CompletionAt(task) <= task.EndTime);
@@ -233,7 +231,7 @@ public class MembersModel : EffectivenessPageModel
     {
         var result = new MeetingActivity();
         // 同一批录制文件可能被多条纪要引用，参会与发言按纪要本身计算一次，再按它覆盖的场次数累加
-        foreach (var group in units.Where(unit => unit.AttendanceEligible).GroupBy(unit => unit.Source))
+        foreach (var group in units.GroupBy(unit => unit.Source))
         {
             var speeches = CountSpeeches(group.Key.SpeechContent, aliases);
             var roster = group.Key.RosterLines.ToList();
@@ -263,10 +261,8 @@ public class MembersModel : EffectivenessPageModel
         return total;
     }
 
-    /// <summary>以单个录制文件编号为计数单位，合并会议纪要与本地缓存。</summary>
-    private async Task<List<MeetingUnit>> BuildMeetingUnits(
-        List<MeetingActivitySource> minutes,
-        List<TencentMeetDailyItem> cachedMeetings)
+    /// <summary>以单个录制文件编号为计数单位，按可见项目纪要去重。</summary>
+    private static List<MeetingUnit> BuildMeetingUnits(List<MeetingActivitySource> minutes)
     {
         var units = new Dictionary<string, MeetingUnit>(StringComparer.OrdinalIgnoreCase);
 
@@ -275,7 +271,7 @@ public class MembersModel : EffectivenessPageModel
             var recordIds = minute.RecordIds;
             if (recordIds.Count == 0)
             {
-                units[$"minute:{minute.Id}"] = new MeetingUnit { Source = minute, AttendanceEligible = true };
+                units[$"minute:{minute.Id}"] = new MeetingUnit { Source = minute };
                 continue;
             }
 
@@ -284,25 +280,8 @@ public class MembersModel : EffectivenessPageModel
                 var key = "record:" + recordId;
                 // 同一录制编号被多条纪要引用时保留内容最完整的一条，避免“1 个编号 + 3 个编号”被重复计场
                 if (!units.TryGetValue(key, out var existing) || minute.ContentLength > existing.Source.ContentLength)
-                    units[key] = new MeetingUnit { Source = minute, AttendanceEligible = true };
+                    units[key] = new MeetingUnit { Source = minute };
             }
-        }
-
-        foreach (var cached in cachedMeetings)
-        {
-            if (string.IsNullOrWhiteSpace(cached.RecordFileId)) continue;
-            var key = "record:" + cached.RecordFileId.Trim();
-            if (units.ContainsKey(key)) continue;
-
-            // 没有纪要时，用腾讯会议缓存里的原始转写补参会与发言依据；没有转写就只能计场
-            var transcript = await _tencentCliService.ReadCachedTranscriptAsync(cached.RecordFileId.Trim());
-            var hasTranscript = !string.IsNullOrWhiteSpace(transcript?.CleanText);
-            units[key] = new MeetingUnit
-            {
-                Source = MeetingActivitySource.FromCache(cached, hasTranscript ? transcript!.CleanText : null),
-                AttendanceEligible = hasTranscript,
-                FromCache = true
-            };
         }
 
         return units.Values.ToList();
@@ -317,6 +296,8 @@ public class MembersModel : EffectivenessPageModel
     private sealed class MeetingActivitySource
     {
         public int Id { get; set; }
+        public int ProjectId { get; set; }
+        public List<int> LinkedIds { get; set; } = [];
         public string MeetingTitle { get; set; } = string.Empty;
         public DateTime MeetingDate { get; set; }
         public string? TencentRecordFileIds { get; set; }
@@ -332,15 +313,6 @@ public class MembersModel : EffectivenessPageModel
             .Split(new[] { ',', ';', '|', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.Ordinal)
             .ToList();
-
-        /// <summary>尚不存在会议纪要、仅从腾讯会议缓存补充的会议；有缓存转写时同样可判断参会与发言。</summary>
-        public static MeetingActivitySource FromCache(TencentMeetDailyItem item, string? transcriptText) => new()
-        {
-            MeetingTitle = item.Subject,
-            MeetingDate = item.StartTime,
-            TencentRecordFileIds = item.RecordFileId,
-            MeetingContent = transcriptText ?? string.Empty
-        };
 
         public int ContentLength => new[] { CleanContent, TranscriptText, MeetingContent, ManualInputContent, AiSummary }
             .Sum(value => value?.Length ?? 0);
@@ -369,12 +341,10 @@ public class MembersModel : EffectivenessPageModel
         }
     }
 
-    /// <summary>一个录制文件编号对应一场会议；缓存补充的会议只有存在转写时才能判断参会。</summary>
+    /// <summary>一个录制文件编号对应一场会议。</summary>
     private sealed class MeetingUnit
     {
         public MeetingActivitySource Source { get; init; } = null!;
-        public bool AttendanceEligible { get; init; }
-        public bool FromCache { get; init; }
     }
 
     private sealed class MeetingActivity

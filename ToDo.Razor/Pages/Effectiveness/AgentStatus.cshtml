@@ -9,6 +9,11 @@
 
 <partial name="_EffectivenessFilter" model="Model" />
 
+@if (TempData["RetryResult"] is string message)
+{
+    <div class="alert alert-info" role="status">@message</div>
+}
+
 <style>
 	/* 页面专属样式 */
 	.agent-status-kpis {
@@ -100,7 +105,7 @@
 		width: 100%;
 		border-collapse: collapse;
 		font-size: 12.5px;
-		table-layout: fixed;
+		min-width: 880px;
 	}
 
 		.agent-status-table th, .agent-status-table td {
@@ -171,16 +176,16 @@
 		<div class="v">@Model.TotalExecutions<small>次</small></div>
 		<div class="d">其中 @Model.Recovered 项重试后成功</div>
 	</div>
-	<div class="agent-status-kpi">
+	<a class="agent-status-kpi text-decoration-none" asp-page="./AgentStatus" asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="failed" asp-fragment="details">
 		<div class="k">失败次数</div>
 		<div class="v">@Model.FailedCount<small>次</small></div>
-		<div class="d @(Model.FailedCount > 0 ? "down" : "")">最终执行失败</div>
-	</div>
-	<div class="agent-status-kpi">
+		<div class="d @(Model.FailedCount > 0 ? "down" : "")">查看失败记录 →</div>
+	</a>
+	<a class="agent-status-kpi text-decoration-none" asp-page="./AgentStatus" asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="timeout" asp-fragment="details">
 		<div class="k">超时次数</div>
 		<div class="v">@Model.TimeoutCount<small>次</small></div>
-		<div class="d @(Model.TimeoutCount > 0 ? "down" : "")">基于错误信息文本识别</div>
-	</div>
+		<div class="d @(Model.TimeoutCount > 0 ? "down" : "")">查看超时记录 →</div>
+	</a>
 </div>
 
 <!-- 图表区域 -->
@@ -196,8 +201,15 @@
 </div>
 
 <!-- 失败样本表 -->
-<div class="agent-status-card" style="margin-top:14px">
-	<div class="cap"><b>最近入队的执行记录</b><span>按时间倒序 · 最多 50 条</span></div>
+<div class="agent-status-card" id="details">
+    <div class="d-flex flex-wrap align-items-center gap-2 p-3">
+        <strong class="me-auto">执行记录 · @Model.DetailCount 条</strong>
+        @foreach (var (key, label) in new[] { ("", "全部"), ("failed", "失败"), ("timeout", "超时"), ("waiting", "待审批 / 计划") })
+        {
+            <a class="btn btn-sm @((Model.Filter ?? "") == key ? "btn-primary" : "btn-outline-secondary")"
+               asp-page="./AgentStatus" asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="@key" asp-fragment="details">@label</a>
+        }
+    </div>
 	<div class="agent-status-table-wrap">
 		<table class="agent-status-table">
 			<thead>
@@ -217,7 +229,33 @@
 						<td>@row.Created.ToString("MM-dd HH:mm")</td>
                         <td>@row.Name</td>
                         <td>@AgentStatusModel.StatusLabel(row)@if (row.Status == AgentWorkItemStatus.Failed) { <span> · @AgentStatusModel.Category(row.Error)</span> }</td>
-                        <td>@row.Retries</td><td>@(row.Title ?? "—")</td>
+                        <td>@row.Retries</td><td>
+                            @if (row.Title != null && row.TaskId.HasValue)
+                            {
+                                <a asp-page="/Tasks/Details" asp-route-id="@row.TaskId"
+                                   asp-fragment="@(row.Status == AgentWorkItemStatus.WaitingPlanConfirmation ? "execution-plan" : null)">@row.Title</a>
+                            }
+                            else { <span>无可查看任务</span> }
+                            @if (row.Status == AgentWorkItemStatus.WaitingApproval && row.ApprovalId is int approvalId
+                                && Model.ViewableApprovals.Contains((approvalId, row.ProjectId)))
+                            {
+                                <a class="ms-2" asp-page="/Approvals/Index" asp-route-requestId="@approvalId" asp-fragment="approval-@approvalId">查看审批</a>
+                            }
+                            @if (row.WorkId is int workId)
+                            {
+                                @if (Model.Editable.Contains(workId))
+                                {
+                                    <a class="ms-2" asp-page="/Tasks/Edit" asp-route-projectId="@row.ProjectId" asp-route-id="@row.TaskId">调整指派</a>
+                                }
+                                @if (Model.Retryable.Contains(workId))
+                                {
+                                    <form method="post" class="d-inline" asp-page-handler="Retry" asp-all-route-data="@Model.ScopeRoutes"
+                                          asp-route-filter="@Model.Filter" asp-route-detailPage="@Model.DetailPage">
+                                        <button class="btn btn-sm btn-outline-primary ms-2" name="workItemId" value="@workId">重新入队</button>
+                                    </form>
+                                }
+                            }
+                        </td>
                         <td>@(row.Seconds.HasValue ? $"{row.Seconds:0.##} 秒" : "—")</td>
                         <td>@(row.Review switch {
                             AgentDeliveryAcceptanceStatus.AutomaticallyAccepted => "自动通过",
@@ -234,6 +272,7 @@
 			</tbody>
 		</table>
 	</div>
+    <partial name="_AgentDetailsPager" model="Model" />
 </div>
 
 @section Scripts {

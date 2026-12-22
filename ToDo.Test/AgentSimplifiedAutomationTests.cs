@@ -66,6 +66,11 @@ public sealed partial class AgentFrameworkCompletionTests
         Assert.Equal(AgentTaskExecutionStatus.Completed, task.AgentExecutionStatus);
         var receipt = await db.Context.AgentDeliveryReceipts.SingleAsync();
         Assert.Equal(AgentDeliveryAcceptanceStatus.AutomaticallyAccepted, receipt.AcceptanceStatus);
+        var session = await db.Context.AiSessions.AsNoTracking().SingleAsync(s => s.Id == receipt.AiSessionId);
+        Assert.Equal(150, session.InputTokens);
+        Assert.Equal(60, session.OutputTokens);
+        Assert.Equal(1, session.TurnCount);
+        Assert.Equal(new[] { "执行", "自动验收" }, AgentUsageDetails.Stages(session.MetadataJson).Select(s => s.Name));
         Assert.Null(receipt.ReviewedByUserId);
         Assert.Contains(AgentAutomaticAcceptanceService.Policy, receipt.ReviewComment);
         Assert.True(AgentOutcomeService.VerifyContentHash(receipt));

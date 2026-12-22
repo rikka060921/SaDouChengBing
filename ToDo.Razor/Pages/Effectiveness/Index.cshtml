@@ -12,12 +12,14 @@
     <div class="eff-kpi"><div class="k">任务完成率</div><div class="v">@Model.CompletionRate<small>%</small></div><div class="d">共 @Model.TotalTasks 项任务</div></div>
     <div class="eff-kpi"><div class="k">按期完成率</div><div class="v">@(Model.OnTimeRate?.ToString() ?? "—")@(Model.OnTimeRate.HasValue ? "%" : "")</div><div class="d">仅统计有截止时间的已完成任务</div></div>
     <div class="eff-kpi"><div class="k">任务平均处理时长</div><div class="v">@(Model.AverageDays?.ToString() ?? "—")@(Model.AverageDays.HasValue ? " 天" : "")</div><div class="d">从任务创建到完成</div></div>
-    <div class="eff-kpi"><div class="k">逾期未闭环</div><div class="v">@Model.OverdueTasks<small>项</small></div><div class="d">已超过截止时间且未完成</div></div>
+    <a class="eff-kpi text-decoration-none" asp-page="./Status" asp-route-projectId="@Model.ProjectId" asp-route-memberId="@Model.MemberId"
+       asp-route-range="@Model.Range" asp-route-startDate="@Model.StartDate?.ToString("yyyy-MM-dd")" asp-route-endDate="@Model.EndDate?.ToString("yyyy-MM-dd")"
+       asp-route-showOverdue="true" asp-fragment="overdue"><div class="k">逾期未闭环</div><div class="v">@Model.OverdueTasks<small>项</small></div><div class="d">查看区间内到期且仍逾期的任务 →</div></a>
 </div>
 
 <div class="eff-grid">
     <section class="eff-card">
-        <div class="eff-card-head"><h2>任务状态分布</h2><span>@Model.ScopeLabel · @Model.TotalTasks 条 · 待审核与已逾期可重复</span></div>
+        <div class="eff-card-head"><h2>任务状态分布</h2><span>@Model.ScopeLabel · @Model.TotalTasks 条 · 按创建日期统计，逾期单独统计</span></div>
         @if (Model.TotalTasks == 0)
         {
             <div class="eff-ring"><div class="eff-empty">当前筛选范围内没有任务</div></div>
@@ -36,11 +38,11 @@
         }
     </section>
     <section class="eff-card">
-        <div class="eff-card-head"><h2>任务完成趋势</h2><span>实际完成 vs 计划完成 · 按周</span></div>
+        <div class="eff-card-head"><h2>任务完成趋势</h2><span>按完成日与截止日分别归周 · 最多显示最近 52 周</span></div>
         <div id="completionTrend" class="eff-chart"></div>
     </section>
     <section class="eff-card">
-        <div class="eff-card-head"><h2>成员任务负载</h2><span>当前未完成任务 · 前 10 名</span></div>
+        <div class="eff-card-head"><h2>成员任务负载</h2><span>活跃项目当前在手任务 · 不限创建日期 · 前 10 名</span></div>
         <div id="memberLoad" class="eff-chart"></div>
     </section>
     <section class="eff-card">

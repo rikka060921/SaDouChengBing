@@ -40,7 +40,8 @@ public sealed class AgentRiskPolicyService
         AgentToolDescriptor descriptor,
         string summary,
         string payloadJson,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        AiSession? session = null)
     {
         if (descriptor.RiskLevel != AgentRiskLevel.Medium)
             return new AgentAutomatedReviewResult(
@@ -70,10 +71,13 @@ public sealed class AgentRiskPolicyService
 
         try
         {
-            var raw = await _aiService.GetChatCompletionAsync(
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var response = await _aiService.GetChatCompletionWithUsageAsync(
                 prompt,
                 new AIChatOptions { Temperature = 0, MaxTokens = 400, TimeoutSeconds = 45 },
                 cancellationToken);
+            if (session != null) AgentUsageDetails.RecordCall(session, response, "工具审核", timer.ElapsedMilliseconds);
+            var raw = response.Content;
             var result = Parse(raw);
             return result with { RawResponse = raw.Length > 4000 ? raw[..4000] : raw };
         }

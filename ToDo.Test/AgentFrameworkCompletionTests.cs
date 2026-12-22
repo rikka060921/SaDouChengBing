@@ -619,8 +619,13 @@ public sealed partial class AgentFrameworkCompletionTests
     {
         var service = new AgentRiskPolicyService(new StubAIService(aiResponse));
         var descriptor = new AgentToolCatalog().Get("task.create")!;
-        var result = await service.ReviewAsync(descriptor, "新增任务", "{}");
+        var session = new AiSession();
+        var result = await service.ReviewAsync(descriptor, "新增任务", "{}", session: session);
         Assert.Equal(expected, result.Decision);
+        Assert.Equal("工具审核", Assert.Single(AgentUsageDetails.Stages(session.MetadataJson)).Name);
+        Assert.Equal(100, session.InputTokens);
+        Assert.Equal(20, session.OutputTokens);
+        Assert.Equal(0, session.TurnCount);
     }
 
     private sealed class TestDatabase : IAsyncDisposable

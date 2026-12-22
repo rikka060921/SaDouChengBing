@@ -171,6 +171,54 @@
     </div>
 </div>
 
+@{
+    var impact = Model.Automation;
+    string Percent(double? value) => value.HasValue ? $"{value:0.#}%" : "—";
+}
+<section class="agent-card p-3 mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <h3 class="h6 fw-semibold mb-0 me-auto">正式委托 · @impact.Tasks 项任务</h3>
+        <a class="btn btn-sm @(Model.FailedInRange > 0 ? "btn-outline-danger" : "btn-outline-secondary")" asp-page="./AgentStatus"
+           asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="failed" asp-fragment="details">失败记录 @Model.FailedInRange</a>
+        <a class="btn btn-sm btn-outline-secondary" asp-page="./AgentStatus" asp-all-route-data="@Model.ScopeRoutes"
+           asp-route-filter="waiting" asp-fragment="details">待审批 / 计划</a>
+        <a class="btn btn-sm btn-outline-secondary" asp-page="./AgentOutput" asp-all-route-data="@Model.ScopeRoutes" asp-fragment="details">待复核交付</a>
+        <a class="btn btn-sm btn-outline-secondary" asp-page="./AgentToken" asp-all-route-data="@Model.ScopeRoutes" asp-fragment="details">费用明细</a>
+    </div>
+    <div class="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-3">
+        <div class="col">
+            <div class="small text-muted">自动完成率</div>
+            <div class="h4 my-1">@Percent(impact.AutomaticRate)</div>
+            <small>全程自动 @impact.Automatic 项</small>
+        </div>
+        <div class="col">
+            <div class="small text-muted">人工接管率</div>
+            <div class="h4 my-1">@Percent(impact.HumanRate)</div>
+            <small>已有人工介入 @impact.HumanHandled 项</small>
+        </div>
+        <div class="col">
+            <div class="small text-muted">一次验收通过率</div>
+            <div class="h4 my-1">@Percent(impact.FirstPassRate)</div>
+            <small>@impact.FirstPass / @impact.Reviewed 项有结论</small>
+        </div>
+        <div class="col">
+            <div class="small text-muted">单项成功任务成本</div>
+            <div class="h4 my-1">@(impact.CostPerSuccess?.ToString("N6") ?? "—")</div>
+            <small>可计价 @impact.Priced / @impact.Successful 项</small>
+        </div>
+        <div class="col">
+            <div class="small text-muted">平均人工介入次数</div>
+            <div class="h4 my-1">@(impact.AverageInterventions?.ToString("0.##") ?? "—")</div>
+            <small>共记录 @impact.Interventions 次</small>
+        </div>
+    </div>
+    <details class="small text-muted mt-3">
+        <summary>如何计算？按首次委托日期、发起人筛选，跟踪到现在，不含独立试跑。</summary>
+        <p class="mt-2 mb-1">每项任务只算一次。自动完成须最终自动验收通过且无人工介入；接管指有人工确认或调整计划、工具审批、手动重试、验收通过或打回。只计已记录动作，待处理不算。仍在执行的任务可能两者都不属于。</p>
+        <p class="mb-0">一次验收只看首次有结论的交付。成本按最终通过的任务汇总关联规划、执行及重试会话的估算费用后取平均，缺少计价或有多版规划的任务不参与。上方入口按各自的入队、交付、会话日期查看明细。</p>
+    </details>
+</section>
+
 <!-- 趋势图 -->
 <div class="agent-cards">
 	<div class="agent-card">

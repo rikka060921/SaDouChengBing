@@ -1,0 +1,17 @@
+@model ToDo.Razor.Pages.Effectiveness.AgentEffectivenessPageModel
+@if (Model.DetailPages > 1)
+{
+    <nav class="d-flex gap-3 align-items-center justify-content-center my-3 small" aria-label="明细分页">
+        @if (Model.DetailPage > 1)
+        {
+            <a asp-page="" asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="@Model.Filter"
+               asp-route-detailPage="@(Model.DetailPage - 1)" asp-fragment="details">上一页</a>
+        }
+        <span>第 @Model.DetailPage / @Model.DetailPages 页 · 共 @Model.DetailCount 条</span>
+        @if (Model.DetailPage < Model.DetailPages)
+        {
+            <a asp-page="" asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="@Model.Filter"
+               asp-route-detailPage="@(Model.DetailPage + 1)" asp-fragment="details">下一页</a>
+        }
+    </nav>
+}

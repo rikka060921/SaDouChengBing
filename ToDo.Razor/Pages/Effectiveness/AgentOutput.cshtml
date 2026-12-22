@@ -187,10 +187,48 @@
 	</div>
 	<div class="output-kpi">
 		<div class="k">待复核产出</div>
-		<div class="v">@Model.PendingReviewCount<small>份</small></div>
-		<div class="d @(Model.PendingReviewCount > 0 ? "down" : "")">超过 48 小时：@Model.OverdueCount 份</div>
+		<div class="v"><a asp-page="./AgentOutput" asp-all-route-data="@Model.ScopeRoutes" asp-fragment="details">@Model.PendingReviewCount<small>份</small></a></div>
+		<div class="d @(Model.PendingReviewCount > 0 ? "down" : "")"><a asp-page="./AgentOutput" asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="overdue" asp-fragment="details">超过 48 小时：@Model.OverdueCount 份 →</a></div>
 	</div>
 </div>
+
+<section id="details" class="output-card mb-3">
+    <div class="d-flex flex-wrap align-items-center p-3 gap-2">
+        <strong class="me-auto">待复核 · @Model.DetailCount 份</strong>
+        <a class="btn btn-sm @(Model.Filter == null ? "btn-primary" : "btn-outline-secondary")" asp-page="./AgentOutput"
+           asp-all-route-data="@Model.ScopeRoutes" asp-fragment="details">全部待复核</a>
+        <a class="btn btn-sm @(Model.Filter != null ? "btn-primary" : "btn-outline-secondary")" asp-page="./AgentOutput"
+           asp-all-route-data="@Model.ScopeRoutes" asp-route-filter="overdue" asp-fragment="details">超过 48 小时</a>
+    </div>
+    @if (Model.PendingRows.Count == 0)
+    {
+        <p class="text-muted small px-3">所选范围内没有匹配的待复核交付。</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-sm align-middle small mb-0">
+                <thead><tr><th class="ps-3">提交时间 · 最早优先</th><th>数字员工</th><th>关联任务</th><th>操作</th></tr></thead>
+                <tbody>
+                    @foreach (var row in Model.PendingRows)
+                    {
+                        <tr>
+                            <td class="ps-3 text-nowrap">@row.Created.ToString("yyyy-MM-dd HH:mm")</td>
+                            <td>@row.Name</td><td>@(row.Title ?? "无可查看任务")</td>
+                            <td>
+                                @if (row.Title != null)
+                                {
+                                    <a asp-page="/Tasks/Details" asp-route-id="@row.TaskId" asp-fragment="@(row.CanReview ? "task-review" : null)">@(row.CanReview ? "去审核" : "查看任务")</a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <partial name="_AgentDetailsPager" model="Model" />
+    }
+</section>
 
 <!-- 图表区域 -->
 <div class="output-cards">

@@ -18,14 +18,14 @@
             <p class="text-muted mb-0">@Model.SelectDate.ToString("yyyy年MM月dd日")</p>
         </div>
         <div class="col-md-6 text-md-end mt-3 mt-md-0">
-            <form method="get" asp-page="./Details" target="_blank" rel="noopener" class="d-inline-flex gap-2 align-items-center">
+            <form method="get" asp-page="./Details" target="_blank" rel="noopener" class="d-inline-flex flex-wrap gap-2 align-items-center">
                 @if (Model.UserId.HasValue)
                 {
                     <input type="hidden" name="userId" value="@Model.UserId" />
                 }
                 <input type="hidden" name="filterStartDate" value="@Model.FilterStartDate?.ToString("yyyy-MM-dd")" />
                 <input type="hidden" name="filterEndDate" value="@Model.FilterEndDate?.ToString("yyyy-MM-dd")" />
-                <input type="date" name="selectDate"
+                <input type="date" name="selectDate" id="daily-view-date" aria-label="查询或填写日报的日期"
                        value="@Model.SelectDate.ToString("yyyy-MM-dd")"
                        class="form-control" style="width:180px;" />
                 <button type="submit" class="btn btn-primary px-4" title="在新标签页查看日报">查询</button>
@@ -34,11 +34,6 @@
                    asp-route-filterStartDate="@Model.FilterStartDate?.ToString("yyyy-MM-dd")"
                    asp-route-filterEndDate="@Model.FilterEndDate?.ToString("yyyy-MM-dd")"
                    class="btn btn-outline-secondary px-4">今日</a>
-                @if (Model.CanGenerateForCurrentUser)
-                {
-                    <a asp-page="Generate" class="btn btn-success px-4" id="generateSummaryButton">根据工作记录生成</a>
-                    <a asp-page="Write" asp-route-reportDate="@Model.SelectDate.ToString("yyyy-MM-dd")" class="btn btn-outline-primary">手动填写／补录</a>
-                }
             </form>
             <div id="generateSummaryProgress" class="ai-generation-status d-none mt-3 ms-auto" aria-live="polite"></div>
         </div>
@@ -46,7 +41,29 @@
 
     @if (Model.CanGenerateForCurrentUser)
     {
-        <p class="small text-muted">日报复用已有工作记录，不必再抄写一遍。请先在 <a asp-page="/ActionCenter/Index">待我处理</a> 更新真实进展，生成后核对参与归因：任务由他人更新不等于本人完成。</p>
+        <div class="row g-3 mb-4">
+            <div class="col-md-6">
+                <section class="card h-100 border-0 shadow-sm">
+                    <div class="card-body d-flex flex-column align-items-start">
+                        <h3 class="h5">个人全文</h3>
+                        <p class="small text-muted">根据工作记录生成今天的个人日报，可在详情里修订全文。个人全文不会发给项目。</p>
+                        <a asp-page="Generate" class="btn btn-outline-primary mt-auto" id="generateSummaryButton">生成今日个人日报</a>
+                    </div>
+                </section>
+            </div>
+            <div class="col-md-6">
+                <section class="card h-100 border-0 shadow-sm">
+                    <div class="card-body d-flex flex-column align-items-start">
+                        <h3 class="h5">按项目整理</h3>
+                        <p class="small text-muted">按上方日期带出各项目的工作记录。核对后只共享勾选的正文，也可单独补录。</p>
+                        <div class="d-flex flex-wrap gap-2 mt-auto">
+                            <a asp-page="Organize" asp-route-reportDate="@Model.SelectDate.ToString("yyyy-MM-dd")" class="btn btn-primary" data-daily-date>按项目整理</a>
+                            <a asp-page="Write" asp-route-reportDate="@Model.SelectDate.ToString("yyyy-MM-dd")" class="btn btn-outline-secondary" data-daily-date>手动填写／补录</a>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
     }
     @if (TempData["Message"] != null)
     {
@@ -201,6 +218,16 @@
 
 @section Scripts {
     <script>
+        const dailyDate = document.getElementById('daily-view-date');
+        function updateDailyLinks() {
+            document.querySelectorAll('a[data-daily-date]').forEach(link => {
+                const url = new URL(link.href);
+                url.searchParams.set('reportDate', dailyDate.value || dailyDate.defaultValue);
+                link.href = url.href;
+            });
+        }
+        dailyDate.addEventListener('change', updateDailyLinks);
+        window.addEventListener('pageshow', updateDailyLinks);
         AiGeneration.bindLink(
             '#generateSummaryButton',
             '#generateSummaryProgress',

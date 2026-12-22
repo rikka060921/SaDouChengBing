@@ -238,8 +238,7 @@ public class DetailsModel : PageModel
                 else
                 {
                     var decisions = DeserializeDecisions(meeting.AiDecisionsJson);
-                    if (decisions == null
-                        || sourceDecisionIndex.Value < 1
+                    if (sourceDecisionIndex.Value < 1
                         || sourceDecisionIndex.Value > decisions.Count)
                     {
                         return new JsonResult(new { success = false, msg = "来源决策不存在，请重新解析任务" });
@@ -307,6 +306,8 @@ public class DetailsModel : PageModel
                 return new JsonResult(new { success = false, msg = "会议已确认写入任务，不可再修改决策" });
 
             var decisions = DeserializeDecisions(meeting.AiDecisionsJson);
+            if (decisions.Count == 0)
+                return new JsonResult(new { success = false, msg = "未找到有效的会议决策，请刷新或重新解析纪要" });
             if (decisionIndex < 0 || decisionIndex >= decisions.Count)
                 return new JsonResult(new { success = false, msg = "决策序号无效" });
 
@@ -363,6 +364,8 @@ public class DetailsModel : PageModel
                 return new JsonResult(new { success = false, msg = "会议已确认，不可再修改" });
 
             var decisions = DeserializeDecisions(meeting.AiDecisionsJson);
+            if (decisions.Count == 0)
+                return new JsonResult(new { success = false, msg = "未找到有效的会议决策，请刷新或重新解析纪要" });
             if (decisionIndex < 0 || decisionIndex >= decisions.Count)
                 return new JsonResult(new { success = false, msg = "决策序号无效" });
 
@@ -546,6 +549,8 @@ public class DetailsModel : PageModel
                 return new JsonResult(new { success = false, msg = "会议已确认写入任务，不可再修改决策" });
 
             var decisions = DeserializeDecisions(meeting.AiDecisionsJson);
+            if (decisions.Count == 0)
+                return new JsonResult(new { success = false, msg = "未找到有效的会议决策，请刷新或重新解析纪要" });
             if (decisionIndex < 0 || decisionIndex >= decisions.Count)
                 return new JsonResult(new { success = false, msg = "决策序号无效" });
 
@@ -842,8 +847,7 @@ public class DetailsModel : PageModel
                 else
                 {
                     var decisions = DeserializeDecisions(meeting.AiDecisionsJson);
-                    if (decisions == null
-                        || sourceDecisionIndex.Value < 1
+                    if (sourceDecisionIndex.Value < 1
                         || sourceDecisionIndex.Value > decisions.Count)
                     {
                         TempData["ErrorMessage"] = "来源决策不存在，请重新解析任务";
@@ -1197,18 +1201,20 @@ public class DetailsModel : PageModel
     }
 
     /// <summary>反序列化会议决策 JSON，失败或无数据返回 null</summary>
-    private static List<MeetingDecisionDisplayItem>? DeserializeDecisions(string? decisionsJson)
+    private static List<MeetingDecisionDisplayItem> DeserializeDecisions(string? decisionsJson)
     {
-        if (string.IsNullOrWhiteSpace(decisionsJson)) return null;
+        if (string.IsNullOrWhiteSpace(decisionsJson)) return [];
         try
         {
-            return System.Text.Json.JsonSerializer.Deserialize<List<MeetingDecisionDisplayItem>>(
+            var items = System.Text.Json.JsonSerializer.Deserialize<List<MeetingDecisionDisplayItem>>(
                 decisionsJson,
                 new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            // 行动项保存的是原列表下标，跳过空项会让后续决策错位；异常列表整批拒绝编辑。
+            return items != null && items.All(item => item is not null) ? items : [];
         }
-        catch
+        catch (System.Text.Json.JsonException)
         {
-            return null;
+            return [];
         }
     }
 
@@ -1240,14 +1246,13 @@ public class DetailsModel : PageModel
     /// </summary>
     public int? GetSourceDecisionOptionIndex(MeetingActionItem item)
     {
-        var indexInRange = item.SourceDecisionIndex.HasValue
-            && item.SourceDecisionIndex.Value >= 1
-            && item.SourceDecisionIndex.Value <= MeetingDecisions.Count;
+        var source = item.SourceDecisionIndex.GetValueOrDefault();
+        var indexInRange = source >= 1 && source <= MeetingDecisions.Count;
         if (indexInRange
             && DecisionContentMatches(
-                MeetingDecisions[item.SourceDecisionIndex.Value - 1].Content,
+                MeetingDecisions[source - 1].Content,
                 item.SourceDecisionContent))
-            return item.SourceDecisionIndex.Value - 1;
+            return source - 1;
 
         if (!string.IsNullOrWhiteSpace(item.SourceDecisionContent))
         {
@@ -1258,7 +1263,7 @@ public class DetailsModel : PageModel
             }
         }
 
-        return indexInRange ? item.SourceDecisionIndex.Value - 1 : null;
+        return indexInRange ? source - 1 : null;
     }
 
     public async Task<IActionResult> OnPostSuperviseAsync(int id)
@@ -1374,10 +1379,7 @@ public class DetailsModel : PageModel
         {
             try
             {
-                MeetingDecisions = System.Text.Json.JsonSerializer.Deserialize<List<MeetingDecisionDisplayItem>>(
-                    MeetingMinutes.AiDecisionsJson,
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-                    ?? new List<MeetingDecisionDisplayItem>();
+                MeetingDecisions = DeserializeDecisions(MeetingMinutes.AiDecisionsJson);
 
                 // 历史 JSON 也必须在展示前重新验真；无法定位回会议源文本的内容不再标记为“原话”。
                 var decisionSource = string.IsNullOrWhiteSpace(MeetingMinutes.TranscriptText)

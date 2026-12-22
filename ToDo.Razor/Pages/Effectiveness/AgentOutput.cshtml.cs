@@ -23,7 +23,9 @@ public class AgentOutputModel : AgentEffectivenessPageModel
     public List<OutputRow> OutputRows { get; } = [];
 
     public record OutputRow(string AgentName, int Files, long Characters, double? AcceptanceRate, int Pending, int Overdue);
-    private record Delivery(int AgentId, string Name, DateTime Created, AgentDeliveryAcceptanceStatus Status, int Characters)
+    public List<Delivery> PendingRows { get; private set; } = [];
+    public record Delivery(int AgentId, string Name, DateTime Created, AgentDeliveryAcceptanceStatus Status,
+        int Characters, long Id, int TaskId, string? Title, bool CanReview)
     {
         public bool Accepted => Status is AgentDeliveryAcceptanceStatus.Accepted or AgentDeliveryAcceptanceStatus.AutomaticallyAccepted;
         public bool Reviewed => Accepted || Status == AgentDeliveryAcceptanceStatus.Rejected;
@@ -44,13 +46,24 @@ public class AgentOutputModel : AgentEffectivenessPageModel
         if (MemberId.HasValue) query = query.Where(r => r.AgentWorkItem!.RequestedByUserId == MemberId);
         if (!IsAllHistory) query = query.Where(r => r.CreatedAt >= RangeStart && r.CreatedAt < RangeEndExclusive);
         var receipts = await query.Select(r => new Delivery(r.AgentDefinitionId, r.AgentDefinition!.Name, r.CreatedAt,
-            r.AcceptanceStatus, r.OutcomeSummary.Length)).ToListAsync(HttpContext.RequestAborted);
+            r.AcceptanceStatus, r.OutcomeSummary.Length, r.Id, r.TaskId,
+            r.Task != null && !r.Task.IsDeleted && r.Task.ProjectId == r.ProjectId ? r.Task.Title : null,
+            r.Task != null && r.Task.ProjectId == r.ProjectId && !r.Task.IsDeleted
+                && r.Task.Status == Entities.TaskStatus.PendingConfirmation && r.Task.Project!.Status == ProjectStatus.Active
+                && (CurrentUserIsSystemAdmin || r.Task.Project.LeaderUserId == CurrentUserId
+                    || (r.Task.ReviewerId == CurrentUserId && r.Task.CreatorId != CurrentUserId)
+                    || Context.ProjectUsers.Any(p => p.ProjectId == r.ProjectId && p.UserId == CurrentUserId && p.ProjectRole == (int)ProjectRole.Admin))
+                && !Context.AgentDeliveryReceipts.Any(newer => newer.TaskId == r.TaskId && newer.ProjectId == r.ProjectId && newer.Id > r.Id)))
+            .ToListAsync(HttpContext.RequestAborted);
         bool Overdue(Delivery r) => r.Pending && r.Created < Now.AddHours(-48);
         TotalFiles = receipts.Count;
         Characters = receipts.Sum(r => (long)r.Characters);
         PendingReviewCount = receipts.Count(r => r.Pending);
         OverdueCount = receipts.Count(Overdue);
         AverageAcceptanceRate = Rate(receipts);
+        if (Filter != "overdue") Filter = null;
+        PendingRows = Paginate(receipts.Where(r => r.Pending && (Filter == null || Overdue(r)))
+            .OrderBy(r => r.Created).ThenBy(r => r.Id));
         foreach (var group in receipts.GroupBy(r => r.AgentId))
         {
             var rate = Rate(group.ToList());

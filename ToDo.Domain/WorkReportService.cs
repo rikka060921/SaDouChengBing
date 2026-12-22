@@ -13,40 +13,73 @@ public sealed record WorkReportSource(string Kind, int Id, int? UserId, DateTime
 public sealed class WorkReportService(ApplicationDbContext context, IAIService? ai, Func<IAIService>? aiFactory = null)
 {
     public async Task<DailyReportSupplement> SavePersonalNoteAsync(int userId, int projectId, DateTime date,
-        string content, int expectedRevision, CancellationToken ct = default)
+        string content, int expectedRevision, CancellationToken ct = default) =>
+        (await SaveNotesAsync(userId, date, [new(projectId, content, expectedRevision)], false, ct)).Single();
+
+    public Task<List<DailyReportSupplement>> ConfirmProjectNotesAsync(int userId, DateTime date,
+        IReadOnlyList<ProjectNote> selected, CancellationToken ct = default) =>
+        SaveNotesAsync(userId, date, selected, true, ct);
+
+    public sealed record ProjectNote(int ProjectId, string Content, int ExpectedRevision);
+
+    private async Task<List<DailyReportSupplement>> SaveNotesAsync(int userId, DateTime date,
+        IReadOnlyList<ProjectNote> selected, bool organized, CancellationToken ct)
     {
         date = date.Date;
         if (date > AppTime.Today || date < new DateTime(2000, 1, 1)) throw new InvalidOperationException("日报日期应在2000年起至今天之间");
-        content = (content ?? string.Empty).Trim();
-        if (content.Length is < 1 or > 12000) throw new InvalidOperationException("人工日报请输入1–12000字");
+        if (selected.Count == 0) throw new InvalidOperationException("请先勾选要共享的项目");
+        var ids = selected.Select(n => n.ProjectId).Distinct().ToList();
+        if (ids.Count != selected.Count) throw new InvalidOperationException("项目重复，请刷新后重新选择");
+        if (selected.Any(n => string.IsNullOrWhiteSpace(n.Content) || n.Content.Trim().Length > 12000))
+            throw new InvalidOperationException("每份勾选的日报请输入1–12000字");
         var user = await RequireUserAsync(userId, ct);
-        if (!await new DailyReportService(context, null!).CanAccessProjectAsync(projectId, user))
-            throw new UnauthorizedAccessException("无权向该项目填写日报");
-        await ProjectLifecycleRules.RequireActiveAsync(context, projectId, ct);
-        var latest = await context.DailyReportSupplements.AsNoTracking()
-            .Where(n => n.UserId == userId && n.ProjectId == projectId && n.ReportDate == date)
-            .OrderByDescending(n => n.Revision).FirstOrDefaultAsync(ct);
-        if ((latest?.Revision ?? 0) != expectedRevision)
+        var projectAccess = new DailyReportService(context, null!);
+        foreach (var id in ids)
+        {
+            if (!await projectAccess.CanAccessProjectAsync(id, user))
+                throw new UnauthorizedAccessException("无权向该项目填写日报");
+            await ProjectLifecycleRules.RequireActiveAsync(context, id, ct);
+        }
+
+        var previous = await context.DailyReportSupplements.AsNoTracking()
+            .Where(n => n.UserId == userId && ids.Contains(n.ProjectId) && n.ReportDate == date
+                && !context.DailyReportSupplements.Any(later => later.UserId == userId && later.ProjectId == n.ProjectId
+                    && later.ReportDate == date && later.Revision > n.Revision))
+            .ToDictionaryAsync(n => n.ProjectId, ct);
+        if (selected.Any(n => (previous.GetValueOrDefault(n.ProjectId)?.Revision ?? 0) != n.ExpectedRevision))
             throw new InvalidOperationException("日报已在其他页面更新。你的输入已保留，请复制后刷新对比");
-        if (latest?.Content == content) return latest;
-        var note = new DailyReportSupplement { UserId = userId, ProjectId = projectId, ReportDate = date,
-            Content = content, Revision = expectedRevision + 1 };
-        context.DailyReportSupplements.Add(note);
-        context.ChangeLogs.Add(new ChangeLog { OperationType = latest == null ? OperationType.创建 : OperationType.更新,
-            OperationTarget = OperationTarget.日报, OperatedAt = AppTime.UtcNow, OperatedByUserId = userId,
-            OperatedByUserName = user.UserName, OperatedByRealName = user.RealName, ProjectId = projectId,
-            TargetName = $"{date:yyyy-MM-dd} 人工日报", BeforeContent = latest == null ? null : $"人工版本 v{latest.Revision}，正文保留在受限修订历史中",
-            AfterContent = $"人工填写 v{note.Revision}；保留旧版本；正文按个人日报权限访问" });
+
+        var result = new List<DailyReportSupplement>();
+        var origin = organized ? "按项目整理并确认" : "人工填写";
+        foreach (var input in selected)
+        {
+            var content = input.Content.Trim().ReplaceLineEndings("\n");
+            var latest = previous.GetValueOrDefault(input.ProjectId);
+            if (latest?.Content.ReplaceLineEndings("\n") == content) { result.Add(latest); continue; }
+            var note = new DailyReportSupplement { UserId = userId, ProjectId = input.ProjectId, ReportDate = date,
+                Content = content, Revision = input.ExpectedRevision + 1 };
+            result.Add(note);
+            context.DailyReportSupplements.Add(note);
+            context.ChangeLogs.Add(new ChangeLog { OperationType = latest == null ? OperationType.创建 : OperationType.更新,
+                OperationTarget = OperationTarget.日报, OperatedAt = AppTime.UtcNow, OperatedByUserId = userId,
+                OperatedByUserName = user.UserName, OperatedByRealName = user.RealName, ProjectId = input.ProjectId,
+                TargetName = $"{date:yyyy-MM-dd} 人工日报", BeforeContent = latest == null ? null : $"人工版本 v{latest.Revision}，正文保留在受限修订历史中",
+                AfterContent = $"{origin} v{note.Revision}；保留旧版本；正文按个人日报权限访问" });
+        }
+        // 同一 SaveChanges 事务写入整批修订与审计；任一项目冲突都不部分发布。
         try { await context.SaveChangesAsync(ct); }
         catch (DbUpdateException)
         {
             context.ChangeTracker.Clear();
-            if (await context.DailyReportSupplements.AsNoTracking().AnyAsync(n => n.UserId == userId && n.ProjectId == projectId
-                && n.ReportDate == date && n.Revision == note.Revision, ct))
+            var revisions = await context.DailyReportSupplements.AsNoTracking()
+                .Where(n => n.UserId == userId && ids.Contains(n.ProjectId) && n.ReportDate == date)
+                .GroupBy(n => n.ProjectId).Select(g => new { Id = g.Key, Revision = g.Max(n => n.Revision) })
+                .ToDictionaryAsync(r => r.Id, r => r.Revision, ct);
+            if (selected.Any(n => revisions.GetValueOrDefault(n.ProjectId) != n.ExpectedRevision))
                 throw new InvalidOperationException("日报已被同时更新。你的输入已保留，请刷新后再保存");
             throw;
         }
-        return note;
+        return result;
     }
 
     public async Task<List<DailyReportSupplement>> PersonalNotesAsync(int actorId, int targetUserId, DateTime? date,
@@ -112,8 +145,17 @@ public sealed class WorkReportService(ApplicationDbContext context, IAIService? 
         sources.AddRange(notes.Select(n => new WorkReportSource("人工日报", n.Id, n.UserId, n.ReportDate,
             $"{names.GetValueOrDefault(n.UserId)} 人工填写 v{n.Revision}", n.Content, n.Revision)));
         // Only the project's detail, NEVER the person's cross-project TotalSummary.
-        sources.AddRange(details.Select(d => new WorkReportSource("系统日报", d.Id, d.DailyWorkSummary.UserId,
-            d.DailyWorkSummary.SummaryDate, $"{names.GetValueOrDefault(d.DailyWorkSummary.UserId!.Value)} 系统工作记录", d.ProjectSummary)));
+        var byDay = notes.ToDictionary(n => (n.UserId, n.ReportDate.Date));
+        foreach (var d in details)
+        {
+            var ownerId = d.DailyWorkSummary.UserId!.Value;
+            var date = d.DailyWorkSummary.SummaryDate;
+            var note = byDay.GetValueOrDefault((ownerId, date.Date));
+            var sourceText = note != null && SameText(d.ProjectSummary, note.Content)
+                ? $"与人工日报 #{note.Id} 一致，正文见该来源，不重复计入。" : d.ProjectSummary;
+            sources.Add(new WorkReportSource("系统日报", d.Id, ownerId, date,
+                $"{names.GetValueOrDefault(ownerId)} 系统工作记录", sourceText));
+        }
         sources.AddRange(reports.Select(r => new WorkReportSource("项目日报", r.Id, r.ReporterId, r.ReportDate,
             $"{names.GetValueOrDefault(r.ReporterId)} {r.ContentOrigin} {r.ReportTitle}", r.ReportContent)));
         sources.AddRange(tasks.Select(t => new WorkReportSource("任务快照", t.Id, t.AssigneeId, end,
@@ -157,6 +199,9 @@ public sealed class WorkReportService(ApplicationDbContext context, IAIService? 
         try { return JsonSerializer.Deserialize<List<WorkReportSource>>(json) ?? []; }
         catch (JsonException) { return []; }
     }
+
+    internal static bool SameText(string a, string b) =>
+        a.Trim().ReplaceLineEndings("\n") == b.Trim().ReplaceLineEndings("\n");
 
     private async Task<ApplicationUser> RequireUserAsync(int id, CancellationToken ct) => await context.Users.AsNoTracking()
         .Where(u => u.Id == id && !u.IsDeleted && u.Status == UserStatus.Active).SingleOrDefaultAsync(ct)

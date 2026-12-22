@@ -138,6 +138,32 @@ public class MeetingActionGroupPageTests
         Assert.Equal("研发", (await f.Context.MeetingActionItems.SingleAsync()).GroupName);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("null")]
+    [InlineData("{")]
+    [InlineData("[null,{\"Content\":\"原决策\"}]")]
+    public async Task InvalidDecisionList_IsNotReindexedOrOverwritten(string? json)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var meeting = await f.Context.MeetingMinutes.SingleAsync();
+        meeting.AiDecisionsJson = json;
+        await f.Context.SaveChangesAsync();
+        var page = f.Page();
+        foreach (var result in new[]
+        {
+            await page.OnPostUpdateDecisionAsync(1, 0, "新内容", "成员"),
+            await page.OnPostDeleteDecisionAsync(1, 0),
+            await page.OnPostAIMatchDecisionQuotesAsync(1, 0)
+        })
+        {
+            Assert.False(Json(result).GetProperty("success").GetBoolean());
+            Assert.Contains("未找到有效的会议决策", Json(result).GetProperty("msg").GetString());
+        }
+        f.Context.ChangeTracker.Clear();
+        Assert.Equal(json, (await f.Context.MeetingMinutes.SingleAsync()).AiDecisionsJson);
+    }
+
     private static JsonElement Json(IActionResult result) => JsonSerializer.SerializeToElement(Assert.IsType<JsonResult>(result).Value);
 
     public class NoExternalAi : DispatchProxy

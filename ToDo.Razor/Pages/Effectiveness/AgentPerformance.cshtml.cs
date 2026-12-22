@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using ToDo.Domain;
 using ToDo.Domain.Options;
 using ToDo.Context;
 using ToDo.Entities;
@@ -12,6 +13,8 @@ public class AgentPerformanceModel : AgentEffectivenessPageModel
     public AgentPerformanceModel(ApplicationDbContext context, UserManager<ApplicationUser> userManager, IOptions<AgentAutomationOptions> options)
         : base(context, userManager) => ConcurrencyLimit = Math.Clamp(options.Value.MaxConcurrency, 1, 16);
 
+    public AgentAutomationMetrics Automation { get; private set; } = new();
+    public int FailedInRange { get; private set; }
     public int RunningTaskCount { get; private set; }
     public int RunningCount { get; private set; }
     public int ConcurrencyLimit { get; }
@@ -28,6 +31,8 @@ public class AgentPerformanceModel : AgentEffectivenessPageModel
     public async Task<IActionResult> OnGetAsync()
     {
         if (!await LoadAgentScopeAsync()) return Challenge();
+        Automation = await AgentAutomationMetrics.LoadAsync(Context, ProjectIds, MemberId,
+            IsAllHistory ? null : RangeStart, IsAllHistory ? null : RangeEndExclusive, HttpContext.RequestAborted);
         var runs = await RunsAsync(includeLive: true);
         TodayCount = runs.Count(r => r.Started?.Date == Now.Date);
         YesterdayCount = runs.Count(r => r.Started?.Date == Now.Date.AddDays(-1));
@@ -40,6 +45,7 @@ public class AgentPerformanceModel : AgentEffectivenessPageModel
         MaxQueueWaitSeconds = pending.Count == 0 ? 0 : (long)pending.Max(r => (Now - r.Next).TotalSeconds);
         var selected = runs.Where(r => InSelectedRange(r.Created)).ToList();
         ExecutionCount = selected.Count;
+        FailedInRange = selected.Count(r => r.Status == AgentWorkItemStatus.Failed);
         var buckets = Buckets(selected.Select(r => r.Created)).ToList();
         TrendDays.AddRange(buckets.Select(b => b.Label));
         var top = selected.GroupBy(r => r.AgentId).OrderByDescending(g => g.Count()).Take(4).Select(g => g.Key).ToHashSet();

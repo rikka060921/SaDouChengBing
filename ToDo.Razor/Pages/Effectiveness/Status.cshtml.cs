@@ -10,29 +10,27 @@ public class StatusModel : EffectivenessPageModel
 {
     public StatusModel(ApplicationDbContext context, UserManager<ApplicationUser> userManager) : base(context, userManager) { }
 
+    [BindProperty(SupportsGet = true)] public bool ShowOverdue { get; set; }
     public List<string> ProjectNames { get; set; } = new();
     public List<object> StackedSeries { get; set; } = new();
     public List<double> RetentionValues { get; set; } = new();
     public List<string> TransitionLabels { get; set; } = new() { "未开始→进行中", "进行中→待审核", "待审核→已完成" };
     public List<int> TransitionValues { get; set; } = new();
     public List<StatusRow> Rows { get; set; } = new();
-    public static string[] StatusNames { get; } = { "已完成", "进行中", "待审核", "未开始", "已逾期" };
+    public static string[] StatusNames { get; } = { "已完成", "进行中", "待审核", "未开始" };
 
     public async Task<IActionResult> OnGetAsync()
     {
         if (!await LoadAsync()) return Challenge();
         var colors = new Dictionary<string, string>
         {
-            ["已完成"] = "#22a06b", ["进行中"] = "#2f6bff", ["待审核"] = "#f0a020", ["未开始"] = "#b9c4d0", ["已逾期"] = "#e8534d"
+            ["已完成"] = "#22a06b", ["进行中"] = "#2f6bff", ["待审核"] = "#f0a020", ["未开始"] = "#b9c4d0"
         };
-        // 逾期相关指标按截止时间取样，其余按创建时间取样
-        IReadOnlyList<EffectivenessTask> Source(string status) => status == "已逾期" ? DeadlineTasks : Tasks;
-
-        var projects = Tasks.Concat(DeadlineTasks).GroupBy(t => new { t.ProjectId, t.ProjectName }).OrderBy(g => g.Key.ProjectName).ToList();
+        var projects = Tasks.GroupBy(t => new { t.ProjectId, t.ProjectName }).OrderBy(g => g.Key.ProjectName).ToList();
         ProjectNames = projects.Select(g => g.Key.ProjectName).ToList();
         foreach (var status in StatusNames)
         {
-            var source = Source(status);
+            var source = Tasks;
             StackedSeries.Add(new
             {
                 name = status,
@@ -48,7 +46,7 @@ public class StatusModel : EffectivenessPageModel
                 Percent = TotalTaskCount == 0 ? 0 : Math.Round(count * 100.0 / TotalTaskCount, 1),
                 Retention = status == "已完成" ? "—" : $"{AverageRetention(status, source):0.0} 天",
                 Earliest = EarliestRetention(status, source),
-                Health = status == "已逾期" || status == "待审核" && AverageRetention(status, source) > 7 ? "需处理" : status == "未开始" && AverageRetention(status, source) > 7 ? "关注" : "正常"
+                Health = status == "待审核" && AverageRetention(status, source) > 7 ? "需处理" : status == "未开始" && AverageRetention(status, source) > 7 ? "关注" : "正常"
             });
         }
 

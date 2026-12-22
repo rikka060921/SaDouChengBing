@@ -57,7 +57,7 @@ public sealed class AgentPlanningService(
             {item.Prompt}
             人工调整意见：{(string.IsNullOrWhiteSpace(item.PlanFeedback) ? "无" : item.PlanFeedback)}
             """, item.RequestedByUserId, item.ProjectId, item.TaskId, ct, maxOutputTokens: 2200,
-            allowAutoCompletionComment: false, allowBusinessTools: false, allowWebSearch: false, agentVersion: version);
+            allowAutoCompletionComment: false, allowBusinessTools: false, allowWebSearch: false, agentVersion: version, isPlanning: true);
         if (string.IsNullOrWhiteSpace(result.Response) || result.Response.Length > 16000)
             throw new InvalidOperationException("执行计划为空或超长，请重试生成");
 

@@ -238,7 +238,7 @@ public class MeetingPreparationModel : PageModel
                     Priority = t.Priority,
                     DeadlineAt = t.EndTime,
                     AssigneeName = t.AssigneeType == TaskAssigneeType.Human
-                        ? (t.Assignee != null ? (t.Assignee.RealName ?? t.Assignee.UserName) : "未分配")
+                        ? (t.Assignee != null ? (t.Assignee.RealName ?? t.Assignee.UserName ?? "未分配") : "未分配")
                         : (t.AgentName ?? "数字员工"),
                     IsOverdue = t.EndTime.HasValue && t.EndTime < now
                 })
@@ -462,7 +462,7 @@ public class MeetingPreparationModel : PageModel
                 Priority = t.Priority,
                 DeadlineAt = t.EndTime,
                 AssigneeName = t.AssigneeType == TaskAssigneeType.Human
-                    ? (t.Assignee != null ? (t.Assignee.RealName ?? t.Assignee.UserName) : "未分配")
+                    ? (t.Assignee != null ? (t.Assignee.RealName ?? t.Assignee.UserName ?? "未分配") : "未分配")
                     : (t.AgentName ?? "数字员工"),
                 IsOverdue = t.EndTime.HasValue && t.EndTime < now,
                 IsNearDeadline = t.EndTime.HasValue && t.EndTime >= now && t.EndTime <= threeDaysFromNow
@@ -546,7 +546,7 @@ public class MeetingPreparationModel : PageModel
                     Priority = t.Priority,
                     DeadlineAt = t.EndTime,
                     AssigneeName = t.AssigneeType == TaskAssigneeType.Human
-                        ? (t.Assignee != null ? (t.Assignee.RealName ?? t.Assignee.UserName) : "未分配")
+                        ? (t.Assignee != null ? (t.Assignee.RealName ?? t.Assignee.UserName ?? "未分配") : "未分配")
                         : (t.AgentName ?? "数字员工"),
                     IsOverdue = false
                 })

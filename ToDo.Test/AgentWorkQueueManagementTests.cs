@@ -29,6 +29,40 @@ public class AgentWorkQueueManagementTests
         Assert.Equal(3, database.Events.Messages.Count);
     }
 
+    [Theory]
+    [InlineData("removed-member")]
+    [InlineData("reassigned")]
+    [InlineData("pending-review")]
+    [InlineData("archived")]
+    public async Task Retry_DoesNotReplayStaleWork(string scenario)
+    {
+        await using var database = await QueueDatabase.CreateAsync(AgentWorkItemStatus.Failed);
+        var db = database.Context;
+        var task = await db.ToDoTasks.SingleAsync();
+        switch (scenario)
+        {
+            case "removed-member":
+                var former = new ApplicationUser { UserName = "former", Role = UserRole.teamMember, Status = UserStatus.Active };
+                db.Users.Add(former);
+                await db.SaveChangesAsync();
+                (await db.AgentWorkItems.SingleAsync()).RequestedByUserId = former.Id;
+                break;
+            case "reassigned":
+                var other = new AgentDefinition { AgentKey = "other", Name = "新员工", IsEnabled = true };
+                db.AgentDefinitions.Add(other);
+                await db.SaveChangesAsync();
+                task.AgentDefinitionId = other.Id;
+                break;
+            case "pending-review": task.Status = TaskStatus.PendingConfirmation; break;
+            case "archived": (await db.Project.SingleAsync()).Status = ProjectStatus.Archived; break;
+        }
+        await db.SaveChangesAsync();
+        Assert.Empty(await AgentWorkQueueService.RetryCandidates(db).ToListAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => database.Queue.RetryAsync(database.WorkItemId, database.AdminUserId));
+        Assert.Single(db.AgentWorkItems);
+        Assert.Equal(AgentWorkItemStatus.Failed, await database.WorkItemStatusAsync());
+    }
+
     [Fact]
     public async Task Retry_FailedWorkItemCreatesAuditableManualRetryItem()
     {

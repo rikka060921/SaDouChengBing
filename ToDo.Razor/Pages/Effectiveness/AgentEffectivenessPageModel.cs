@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ToDo.Context;
 using ToDo.Domain;
@@ -10,6 +11,36 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
     : EffectivenessPageModel(context, users)
 {
     protected List<int> ProjectIds => ProjectId.HasValue ? [ProjectId.Value] : AccessibleProjectIds;
+
+    [BindProperty(SupportsGet = true)] public string? Filter { get; set; }
+    [BindProperty(SupportsGet = true)] public int DetailPage { get; set; } = 1;
+    public int DetailCount { get; private set; }
+    public int DetailPages { get; private set; }
+    public Dictionary<string, string> ScopeRoutes
+    {
+        get
+        {
+            var routes = new Dictionary<string, string> { ["Range"] = Range.ToString() };
+            if (ProjectId.HasValue) routes["ProjectId"] = ProjectId.Value.ToString();
+            if (MemberId.HasValue) routes["MemberId"] = MemberId.Value.ToString();
+            if (IsCustomRange)
+            {
+                routes["StartDate"] = RangeStart.ToString("yyyy-MM-dd");
+                routes["EndDate"] = RangeEnd.ToString("yyyy-MM-dd");
+            }
+            return routes;
+        }
+    }
+
+    protected List<T> Paginate<T>(IEnumerable<T> items)
+    {
+        const int size = 20;
+        var rows = items.ToList();
+        DetailCount = rows.Count;
+        DetailPages = Math.Max(1, (rows.Count + size - 1) / size);
+        DetailPage = Math.Clamp(DetailPage, 1, DetailPages);
+        return rows.Skip((DetailPage - 1) * size).Take(size).ToList();
+    }
 
     protected async Task<bool> LoadAgentScopeAsync()
     {
@@ -27,6 +58,7 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
         var ct = HttpContext.RequestAborted;
         var work = Context.AgentWorkItems.AsNoTracking().Where(w => ids.Contains(w.ProjectId));
         var jobs = Context.AgentRunJobs.AsNoTracking().Where(j => j.ProjectId.HasValue && ids.Contains(j.ProjectId.Value)
+            && !Context.AgentTestRuns.Any(test => test.AiSessionId == j.AiSessionId)
             && j.AiSession!.ProjectId == j.ProjectId && !j.AiSession.SessionKey.StartsWith(AgentSessionExecutionPolicy.AssistanceKeyPrefix));
         if (MemberId.HasValue)
         {
@@ -46,8 +78,9 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
             w.Task != null && !w.Task.IsDeleted && w.Task.ProjectId == w.ProjectId ? w.Task.Title : null,
             w.Status == AgentWorkItemStatus.Failed ? w.ErrorMessage : null,
             Context.AgentDeliveryReceipts.Where(r => r.AgentWorkItemId == w.Id && r.ProjectId == w.ProjectId)
-                .OrderByDescending(r => r.Id).Select(r => (AgentDeliveryAcceptanceStatus?)r.AcceptanceStatus).FirstOrDefault())).ToListAsync(ct);
-        var manual = await jobs.Select(j => new { j.AgentDefinitionId, j.AgentDefinition!.Name, j.Status,
+                .OrderByDescending(r => r.Id).Select(r => (AgentDeliveryAcceptanceStatus?)r.AcceptanceStatus).FirstOrDefault(),
+            w.Id, w.ProjectId, w.WaitingApprovalRequestId)).ToListAsync(ct);
+        var manual = await jobs.Select(j => new { j.ProjectId, j.WaitingApprovalRequestId, j.AgentDefinitionId, j.AgentDefinition!.Name, j.Status,
             j.CreatedAt, j.StartedAt, j.CompletedAt, j.NextRunAt, j.AttemptCount, j.TaskId,
             Title = j.Task != null && !j.Task.IsDeleted && j.Task.ProjectId == j.ProjectId ? j.Task.Title : null,
             Error = j.Status == AgentRunJobStatus.Failed ? j.ErrorMessage : null,
@@ -56,7 +89,7 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
             j.AiSession!.MetadataJson }).ToListAsync(ct);
         rows.AddRange(manual.Where(j => !AgentSessionExecutionPolicy.IsTaskAssistanceMetadata(j.MetadataJson))
             .Select(j => new Execution(j.AgentDefinitionId, j.Name, Enum.Parse<AgentWorkItemStatus>(j.Status.ToString()),
-                j.CreatedAt, j.StartedAt, j.CompletedAt, j.NextRunAt, j.AttemptCount, j.TaskId, j.Title, j.Error, j.Review)));
+                j.CreatedAt, j.StartedAt, j.CompletedAt, j.NextRunAt, j.AttemptCount, j.TaskId, j.Title, j.Error, j.Review, null, j.ProjectId!.Value, j.WaitingApprovalRequestId)));
         return rows;
     }
 
@@ -72,10 +105,13 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
         var data = await (from s in query
                           join agent in Context.AgentDefinitions on s.AgentKey equals agent.AgentKey
                           select new { agent.Id, agent.Name, s.ModelName, s.StartedAt, s.InputTokens, s.OutputTokens,
-                              s.EstimatedCost, s.DurationMilliseconds, s.MetadataJson }).ToListAsync(HttpContext.RequestAborted);
+                              s.EstimatedCost, s.DurationMilliseconds, s.MetadataJson, SessionId = s.Id, s.TaskId,
+                              Title = Context.ToDoTasks.Where(t => t.Id == s.TaskId && t.ProjectId == s.ProjectId && !t.IsDeleted)
+                                  .Select(t => t.Title).FirstOrDefault() }).ToListAsync(HttpContext.RequestAborted);
         return data.Where(s => !AgentSessionExecutionPolicy.IsTaskAssistanceMetadata(s.MetadataJson))
             .Select(s => new Usage(s.Id, s.Name, s.ModelName, s.StartedAt, s.InputTokens, s.OutputTokens,
-                s.EstimatedCost, s.DurationMilliseconds, AgentUsageDetails.Read(s.MetadataJson))).ToList();
+                s.EstimatedCost, s.DurationMilliseconds, AgentUsageDetails.Read(s.MetadataJson), s.SessionId,
+                s.TaskId, s.Title, AgentUsageDetails.Stages(s.MetadataJson))).ToList();
     }
 
     // Bound chart density even for all history, without clipping either end of the selection.
@@ -96,7 +132,7 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
 
     public sealed record Execution(int AgentId, string Name, AgentWorkItemStatus Status, DateTime Created,
         DateTime? Started, DateTime? Completed, DateTime Next, int Attempts, int? TaskId, string? Title,
-        string? Error, AgentDeliveryAcceptanceStatus? Review)
+        string? Error, AgentDeliveryAcceptanceStatus? Review, int? WorkId, int ProjectId, int? ApprovalId)
     {
         public int Retries => Math.Max(0, Attempts - 1);
         public double? Seconds => Completed.HasValue && Started.HasValue && Completed >= Started
@@ -104,5 +140,6 @@ public abstract class AgentEffectivenessPageModel(ApplicationDbContext context, 
     }
 
     public sealed record Usage(int AgentId, string Name, string ModelName, DateTime Started, int? Input, int? Output,
-        decimal? Cost, long DurationMs, AgentUsageDetails Details);
+        decimal? Cost, long DurationMs, AgentUsageDetails Details, int SessionId, int? TaskId,
+        string? Title, IReadOnlyList<AgentUsageDetails.Stage> Stages);
 }

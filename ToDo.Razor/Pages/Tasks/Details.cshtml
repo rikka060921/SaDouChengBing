@@ -387,7 +387,7 @@
 
 		@if (Model.TaskDetail.Status == Entities.TaskStatus.PendingConfirmation && Model.CanReview)
 		{
-			<div class="card-body border-top bg-light">
+			<div class="card-body border-top bg-light" id="task-review">
 				<h5 class="mb-3"><i class="bi bi-check2-square me-2"></i>人工审核</h5>
 				<form method="post" class="row g-2" asp-page-handler="Review" asp-route-id="@Model.TaskDetail.Id">
 					<div class="col-md-8"><input asp-for="ReviewComment" class="form-control" placeholder="审核意见（打回时建议填写原因）" /></div>

@@ -1,7 +1,7 @@
 @page
 @model ToDo.Razor.Pages.Effectiveness.StatusModel
 @using System.Text.Json
-@using TaskStatus = ToDo.Entities.TaskStatus
+
 @{
     ViewData["Title"] = "任务状态分布";
 }
@@ -11,7 +11,17 @@
 
 <div class="eff-grid">
     <section class="eff-card eff-wide">
-        <div class="eff-card-head"><h2>任务状态构成 · 分项目</h2><span>单位：项 · 待审核与已逾期可重复统计 · 点击图例可隐藏该状态</span></div>
+        <details id="overdue" open="@Model.ShowOverdue">
+            <summary>区间到期且仍逾期 · @Model.DeadlineTasks.Count(Model.IsOverdue) 项</summary>
+            @foreach (var task in Model.DeadlineTasks.Where(Model.IsOverdue).OrderBy(t => t.EndTime))
+            {
+                <div class="py-1"><a asp-page="/Tasks/Details" asp-route-id="@task.Id">@task.ProjectName · @task.Title</a>
+                    <span class="text-muted">@Model.DisplayStatus(task) · @task.EndTime?.ToString("yyyy-MM-dd HH:mm") 到期</span></div>
+            }
+        </details>
+    </section>
+    <section class="eff-card eff-wide">
+        <div class="eff-card-head"><h2>任务状态构成 · 分项目</h2><span>单位：项 · 状态互斥，逾期单列 · 点击图例可隐藏该状态</span></div>
         <div id="projectStack" class="eff-chart tall"></div>
     </section>
     <section class="eff-card">
@@ -23,18 +33,26 @@
         <div id="transitionChart" class="eff-chart"></div>
     </section>
     <section class="eff-card eff-wide">
-        <div class="eff-card-head"><h2>状态明细</h2><span>点击“查看任务”跳转任务看板</span></div>
+        <div class="eff-card-head"><h2>状态明细</h2><span>展开后可进入具体任务</span></div>
         <div class="eff-table-wrap">
             <table class="table eff-table">
                 <thead><tr><th>状态</th><th>任务数</th><th>占比</th><th>平均滞留</th><th>最早滞留任务</th><th>健康度</th><th>操作</th></tr></thead>
                 <tbody>
                 @foreach (var row in Model.Rows)
                 {
-                    var taskStatus = row.Status switch { "已完成" => nameof(TaskStatus.Completed), "进行中" => nameof(TaskStatus.InProgress), "待审核" => nameof(TaskStatus.PendingConfirmation), "未开始" => nameof(TaskStatus.NotStarted), _ => null };
+                    var matches = Model.Tasks.Where(t => Model.DisplayStatus(t) == row.Status).OrderBy(t => t.EndTime ?? DateTime.MaxValue);
                     <tr>
                         <td>@row.Status</td><td>@row.Count</td><td>@row.Percent%</td><td>@row.Retention</td><td>@row.Earliest</td>
                         <td><span class="badge @(row.Health == "需处理" ? "bg-danger" : row.Health == "关注" ? "bg-warning text-dark" : "bg-success")">@row.Health</span></td>
-                        <td><a class="btn btn-sm btn-outline-primary" asp-page="/Tasks/Index" asp-route-projectId="@Model.ProjectId" asp-route-status="@taskStatus" asp-route-endDate="@(row.Status == "已逾期" ? DateTime.Today.ToString("yyyy-MM-dd") : null)">查看任务</a></td>
+                        <td>@if (row.Count > 0)
+                        {
+                            <details><summary>查看任务</summary>
+                                @foreach (var task in matches)
+                                {
+                                    <a class="d-block py-1" asp-page="/Tasks/Details" asp-route-id="@task.Id">@task.ProjectName · @task.Title</a>
+                                }
+                            </details>
+                        }</td>
                     </tr>
                 }
                 </tbody>

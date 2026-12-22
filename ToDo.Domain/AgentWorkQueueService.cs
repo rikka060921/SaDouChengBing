@@ -269,6 +269,23 @@ public class AgentWorkQueueService
         await _eventBus.PublishAsync("agent.work-item.cancelled", new { workItemId, operatedByUserId }, "AgentWorkItem", workItemId.ToString(), cancellationToken);
     }
 
+    // 列表展示和真正入队共用条件，避免通过旧失败记录把原提示词交给已改派的员工。
+    public static IQueryable<AgentWorkItem> RetryCandidates(ApplicationDbContext context) =>
+        context.AgentWorkItems.AsNoTracking().Where(item =>
+            item.Status == AgentWorkItemStatus.Failed
+            && item.Project != null && !item.Project.IsDeleted && item.Project.Status == ProjectStatus.Active
+            && item.Task != null && item.Task.ProjectId == item.ProjectId && !item.Task.IsDeleted
+            && item.Task.AssigneeType == TaskAssigneeType.DigitalEmployee && item.Task.AgentDefinitionId == item.AgentDefinitionId
+            && (item.Task.Status == TaskStatus.NotStarted || item.Task.Status == TaskStatus.InProgress)
+            && item.Task.AgentExecutionStatus == AgentTaskExecutionStatus.Failed
+            && item.AgentDefinition != null && item.AgentDefinition.IsEnabled
+            && item.RequestedByUser != null && !item.RequestedByUser.IsDeleted && item.RequestedByUser.Status == UserStatus.Active
+            && (item.RequestedByUser.Role == UserRole.systemAdmin || item.Project.LeaderUserId == item.RequestedByUserId
+                || context.ProjectUsers.Any(member => member.ProjectId == item.ProjectId && member.UserId == item.RequestedByUserId
+                    && (item.Project.IsEncrypted != '2' || member.ProjectRole == (int)ProjectRole.Admin)))
+            && !context.AgentWorkItems.Any(other => other.TaskId == item.TaskId
+                && (other.Id > item.Id || ActiveStatuses.Contains(other.Status))));
+
     public async Task<AgentWorkItem> RetryAsync(int workItemId, int operatedByUserId, CancellationToken cancellationToken = default)
     {
         await EnsureSystemAdminAsync(operatedByUserId, cancellationToken);
@@ -283,6 +300,9 @@ public class AgentWorkQueueService
         var hasActive = await _context.AgentWorkItems.AsNoTracking()
             .AnyAsync(item => item.TaskId == failed.TaskId && ActiveStatuses.Contains(item.Status), cancellationToken);
         if (hasActive) throw new InvalidOperationException("该任务已有待处理的 Agent 工作项，不能重复重试");
+
+        if (!await RetryCandidates(_context).AnyAsync(item => item.Id == failed.Id, cancellationToken))
+            throw new InvalidOperationException("当前记录已不可重试，请检查任务、指派及最新执行状态");
 
         var retried = await EnqueueTaskAsync(
             failed.TaskId,

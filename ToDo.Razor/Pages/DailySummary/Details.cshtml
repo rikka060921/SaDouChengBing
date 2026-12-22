@@ -10,6 +10,13 @@
     <h1 class="h3 mt-3 mb-1">@(Model.ViewingUserName)日报</h1>
     <p class="text-muted mb-4">@Model.SelectDate.ToString("yyyy年MM月dd日")</p>
 
+    @if (Model.CanGenerateForCurrentUser && Model.SelectDate.Date <= ToDo.Entities.AppTime.Today)
+    {
+        <div class="mb-3 d-flex gap-2 flex-wrap">
+            <a asp-page="Organize" asp-route-reportDate="@Model.SelectDate.ToString("yyyy-MM-dd")" class="btn btn-primary">按项目整理</a>
+            <a asp-page="Write" asp-route-reportDate="@Model.SelectDate.ToString("yyyy-MM-dd")" class="btn btn-outline-primary">手动填写／补录</a>
+        </div>
+    }
     @if (TempData["Message"] is string message)
     {
         <div class="alert alert-info" role="status">@message</div>

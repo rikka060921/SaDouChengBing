@@ -52,6 +52,8 @@ public sealed class MeetingActionSupervisionService
                 && item.MeetingMinutes != null
                 && !item.MeetingMinutes.IsDeleted
                 && !item.MeetingMinutes.Project.IsDeleted && item.MeetingMinutes.Project.Status == ProjectStatus.Active
+                && (!item.ProjectId.HasValue || item.ProjectId == item.MeetingMinutes.ProjectId
+                    || _context.MeetingMinutesProjects.Any(link => link.MeetingMinutesId == item.MeetingMinutesId && link.ProjectId == item.ProjectId))
                 && (!item.ProjectId.HasValue || _context.Project.Any(p => p.Id == item.ProjectId && !p.IsDeleted && p.Status == ProjectStatus.Active))
                 && !_context.MeetingMinutesProjects.Any(link => link.MeetingMinutesId == item.MeetingMinutesId
                     && _context.Project.Any(p => p.Id == link.ProjectId && (p.IsDeleted || p.Status == ProjectStatus.Archived)))
@@ -67,7 +69,8 @@ public sealed class MeetingActionSupervisionService
         foreach (var item in items)
         {
             var meeting = item.MeetingMinutes!;
-            var task = item.MatchedTask is { IsDeleted: false } && item.MatchedTask.ProjectId == meeting.ProjectId
+            var effectiveProjectId = item.ProjectId ?? meeting.ProjectId;
+            var task = item.MatchedTask is { IsDeleted: false } && item.MatchedTask.ProjectId == effectiveProjectId
                 ? item.MatchedTask : null;
             var state = EvaluateAttention(item, task, now);
             var previousStatus = item.SupervisionStatus;
@@ -123,7 +126,7 @@ public sealed class MeetingActionSupervisionService
             {
                 ActionItemId = item.Id,
                 MeetingMinutesId = item.MeetingMinutesId,
-                ProjectId = meeting.ProjectId,
+                ProjectId = effectiveProjectId,
                 TaskId = task?.Id,
                 EventType = eventType,
                 Status = state.Status,
@@ -246,7 +249,7 @@ public sealed class MeetingActionSupervisionService
         var recipients = new AttentionRecipientService(_context);
         if (task != null && state.Status != MeetingActionSupervisionStatus.NeedsDefinition)
             return await recipients.TaskAsync(task, state.EscalationLevel >= 2, cancellationToken);
-        return (await recipients.ManagersAsync(item.MeetingMinutes!.ProjectId, cancellationToken)).Take(1).ToList();
+        return (await recipients.ManagersAsync(item.ProjectId ?? item.MeetingMinutes!.ProjectId, cancellationToken)).Take(1).ToList();
     }
 
     private static bool IsBlocked(ToDoTask task)

@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ToDo.Domain;
 using ToDo.Context;
 using ToDo.Entities;
 
@@ -19,6 +21,10 @@ public class AgentStatusModel : AgentEffectivenessPageModel
     public List<object> ErrorReasonData { get; } = [];
     public List<Execution> RecentRuns { get; private set; } = [];
 
+    public HashSet<int> Retryable { get; private set; } = [];
+    public HashSet<(int Request, int Project)> ViewableApprovals { get; } = [];
+    public HashSet<int> Editable { get; private set; } = [];
+
     public async Task<IActionResult> OnGetAsync()
     {
         if (!await LoadAgentScopeAsync()) return Challenge();
@@ -35,8 +41,71 @@ public class AgentStatusModel : AgentEffectivenessPageModel
         TimeoutCount = failed.Count(j => Category(j.Error) == "超时");
         foreach (var group in failed.GroupBy(j => Category(j.Error)))
             ErrorReasonData.Add(new { name = group.Key, value = group.Count() });
-        RecentRuns = jobs.OrderByDescending(j => j.Created).Take(50).ToList();
+        if (Filter is not ("failed" or "timeout" or "waiting")) Filter = null;
+        var detail = Filter switch
+        {
+            "failed" => failed,
+            "timeout" => failed.Where(j => Category(j.Error) == "超时"),
+            "waiting" => jobs.Where(j => j.Status is AgentWorkItemStatus.WaitingApproval or AgentWorkItemStatus.WaitingPlanConfirmation),
+            _ => jobs
+        };
+        RecentRuns = Paginate(detail.OrderByDescending(j => j.Created).ThenByDescending(j => j.WorkId));
+        var approvals = RecentRuns.Where(r => r.Status == AgentWorkItemStatus.WaitingApproval && r.ApprovalId.HasValue)
+            .Select(r => r.ApprovalId!.Value).ToList();
+        if (approvals.Count > 0)
+        {
+            var visible = await Context.ApprovalRequests.AsNoTracking().Where(a => approvals.Contains(a.Id)
+                && a.Status == ApprovalRequestStatus.Pending && a.ReviewMode == AgentToolReviewMode.HumanApproval
+                && a.Project!.Status == ProjectStatus.Active
+                && (CurrentUserIsSystemAdmin || a.RequestedById == CurrentUserId || a.Project.LeaderUserId == CurrentUserId
+                    || Context.ProjectUsers.Any(p => p.ProjectId == a.ProjectId && p.UserId == CurrentUserId && p.ProjectRole == (int)ProjectRole.Admin)))
+                .Select(a => new { a.Id, a.ProjectId }).ToListAsync(HttpContext.RequestAborted);
+            foreach (var a in visible) ViewableApprovals.Add((a.Id, a.ProjectId));
+        }
+        var ids = RecentRuns.Where(r => r.Status == AgentWorkItemStatus.Failed && r.WorkId.HasValue && r.Title != null)
+            .Select(r => r.WorkId!.Value).ToList();
+        if (ids.Count > 0)
+        {
+            var ct = HttpContext.RequestAborted;
+            if (CurrentUserIsSystemAdmin)
+                Retryable = (await AgentWorkQueueService.RetryCandidates(Context).Where(w => ids.Contains(w.Id))
+                    .Select(w => w.Id).ToListAsync(ct)).ToHashSet();
+            Editable = (await Context.AgentWorkItems.AsNoTracking().Where(w => ids.Contains(w.Id)
+                && w.Project!.Status == ProjectStatus.Active && w.Task!.AgentDefinitionId == w.AgentDefinitionId
+                && w.Task.AgentExecutionStatus == AgentTaskExecutionStatus.Failed
+                && (w.Task.Status == Entities.TaskStatus.NotStarted || w.Task.Status == Entities.TaskStatus.InProgress)
+                && !Context.AgentWorkItems.Any(other => other.TaskId == w.TaskId && other.Id > w.Id)
+                && (CurrentUserIsSystemAdmin || w.Project.LeaderUserId == CurrentUserId || w.Task.CreatorId == CurrentUserId
+                    || Context.ProjectUsers.Any(p => p.ProjectId == w.ProjectId && p.UserId == CurrentUserId && p.ProjectRole == (int)ProjectRole.Admin)))
+                .Select(w => w.Id).ToListAsync(ct)).ToHashSet();
+        }
         return Page();
+    }
+
+    public async Task<IActionResult> OnPostRetryAsync(int workItemId, [FromServices] AgentWorkQueueService queue)
+    {
+        var project = ProjectId;
+        var member = MemberId;
+        if (!await LoadAgentScopeAsync()) return Challenge();
+        if (!CurrentUserIsSystemAdmin || project != ProjectId || member != MemberId) return Forbid();
+        if (!ModelState.IsValid || workItemId <= 0) return BadRequest();
+        var ct = HttpContext.RequestAborted;
+        var ids = ProjectIds;
+        var candidate = AgentWorkQueueService.RetryCandidates(Context)
+            .Where(w => w.Id == workItemId && ids.Contains(w.ProjectId));
+        if (MemberId.HasValue) candidate = candidate.Where(w => w.RequestedByUserId == MemberId);
+        if (!IsAllHistory) candidate = candidate.Where(w => w.CreatedAt >= RangeStart && w.CreatedAt < RangeEndExclusive);
+        if (!await candidate.AnyAsync(ct)) return NotFound();
+        try
+        {
+            await queue.RetryAsync(workItemId, CurrentUserId, ct);
+            TempData["RetryResult"] = "已重新入队，原失败记录保留。可在全部记录中查看新进度。";
+        }
+        catch (InvalidOperationException)
+        {
+            TempData["RetryResult"] = "任务状态已变化或不再允许重试，请核对最新记录。";
+        }
+        return RedirectToPage(new { ProjectId, MemberId, Range, StartDate, EndDate, Filter, DetailPage });
     }
 
     public static string StatusLabel(Execution j) => j.Status switch

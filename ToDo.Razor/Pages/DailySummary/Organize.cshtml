@@ -1,0 +1,72 @@
+@page
+@model ToDo.Razor.Pages.DailySummary.OrganizeModel
+@{
+    ViewData["Title"] = "按项目整理日报";
+    var date = Model.ReportDate.ToString("yyyy-MM-dd");
+}
+<div class="container py-4" style="max-width: 940px">
+    <a asp-page="./Index">← 我的日报</a>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 my-3">
+        <h1 class="h3 mb-0">按项目整理日报</h1>
+        <form method="get" class="d-flex gap-2">
+            <input type="date" name="ReportDate" class="form-control" aria-label="日报日期" value="@date"
+                   min="2000-01-01" max="@AppTime.Today.ToString("yyyy-MM-dd")" required />
+            <button class="btn btn-outline-secondary text-nowrap" type="submit">切换日期</button>
+        </form>
+    </div>
+    <p class="text-muted">只整理 @date 的项目记录，不读取你的个人全文。核对内容后，勾选要共享的项目。</p>
+    <div asp-validation-summary="All" class="text-danger" role="alert"></div>
+    @if (Model.Rows.Count == 0 && ViewData.ModelState.IsValid)
+    {
+        <div class="card border-0 shadow-sm p-4 mb-3">
+            <h2 class="h5">这一天还没有可整理的项目记录</h2>
+            <p class="mb-0">可以切换日期，或直接为有权限的活跃项目补录日报。</p>
+        </div>
+    }
+    @if (Model.Rows.Count > 0)
+    {
+        <form method="post" id="daily-project-form">
+            <input name="ReportDate" type="hidden" value="@date" />
+            @for (var i = 0; i < Model.Rows.Count; i++)
+            {
+                var row = Model.Rows[i];
+                var draft = Model.Drafts.GetValueOrDefault(row.ProjectId);
+                var project = draft?.ProjectName ?? $"原项目 #{row.ProjectId}（请刷新核对）";
+                var stale = draft == null || draft.Revision != row.Revision;
+                <section class="card shadow-sm border-0 mb-3" aria-labelledby="project-@i">
+                    <div class="card-body">
+                        <input type="hidden" asp-for="Rows[i].ProjectId" />
+                        <input type="hidden" asp-for="Rows[i].Revision" />
+                        <input type="hidden" asp-for="Rows[i].Stamp" />
+                        <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                            <h2 class="h5 mb-0 me-auto" id="project-@i">@project</h2>
+                            <span class="badge text-bg-light">@(row.Revision > 0 ? $"已有人工版 v{row.Revision}" : draft?.Source)</span>
+                        </div>
+                        @if (stale)
+                        {
+                            <p class="text-danger small">版本或权限发生变化，请先复制你的修改，再刷新对比。</p>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(draft?.Records))
+                        {
+                            <details class="mb-2 small">
+                                <summary class="text-primary">查看来源：@draft.Source</summary>
+                                <div style="white-space:pre-wrap;overflow-wrap:anywhere" class="bg-light p-2 mt-2">@draft.Records</div>
+                            </details>
+                        }
+                        <label asp-for="Rows[i].Content" class="form-label small">拟共享正文 · 请核对是否为本人贡献（最多 12,000 字）</label>
+                        <textarea asp-for="Rows[i].Content" class="form-control" rows="6" maxlength="12000"></textarea>
+                        <div class="form-check mt-3">
+                            <input asp-for="Rows[i].Selected" class="form-check-input" disabled="@stale" />
+                            <label asp-for="Rows[i].Selected" class="form-check-label fw-semibold">共享给「@project」</label>
+                        </div>
+                    </div>
+                </section>
+            }
+            <div class="p-3 bg-white border rounded mb-3">
+                <p class="small text-muted">仅保存勾选的正文，供对应项目有权限的管理人员查看、生成周报。未勾选的修改不会保存，已有系统记录和历史版本不变。</p>
+                <button type="submit" class="btn btn-primary">确认共享所选项目</button>
+            </div>
+        </form>
+    }
+    <a asp-page="./Write" asp-route-reportDate="@date">没有找到项目？手动填写／补录</a>
+</div>

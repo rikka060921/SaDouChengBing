@@ -42,29 +42,27 @@ public class IndexModel : EffectivenessPageModel
 
         var colors = new Dictionary<string, string>
         {
-            ["已完成"] = "#22a06b", ["进行中"] = "#2f6bff", ["待审核"] = "#f0a020", ["未开始"] = "#b9c4d0", ["已逾期"] = "#e8534d"
+            ["已完成"] = "#22a06b", ["进行中"] = "#2f6bff", ["待审核"] = "#f0a020", ["未开始"] = "#b9c4d0"
         };
-        foreach (var status in new[] { "已完成", "进行中", "待审核", "未开始", "已逾期" })
+        foreach (var status in new[] { "已完成", "进行中", "待审核", "未开始" })
         {
-            var source = status == "已逾期" ? DeadlineTasks : Tasks;
-            var count = source.Count(t => IsInDisplayStatus(t, status));
+            var count = Tasks.Count(t => IsInDisplayStatus(t, status));
             StatusData.Add(new { name = status, value = count, pct = TotalTasks == 0 ? 0 : Math.Round(count * 100.0 / TotalTasks, 1), color = colors[status] });
         }
 
         var weeks = BuildWeekStarts();
         foreach (var week in weeks)
         {
-            var next = week.AddDays(7);
-            if (IsCustomRange && next > RangeEndExclusive) next = RangeEndExclusive;
+            var next = (RangeEndExclusive - week).TotalDays < 7 ? RangeEndExclusive : week.AddDays(7);
             WeekLabels.Add(WeekLabel(week));
-            ActualCompletions.Add(Tasks.Count(t => CompletionAt(t) >= week && CompletionAt(t) < next));
-            PlannedCompletions.Add(Tasks.Count(t => t.EndTime >= week && t.EndTime < next));
+            ActualCompletions.Add(CompletedInRange.Count(t => CompletionAt(t) >= week && CompletionAt(t) < next));
+            PlannedCompletions.Add(DeadlineTasks.Count(t => t.EndTime >= week && t.EndTime < next));
         }
 
         // 逾期率按项目统计，取样口径为截止时间落在所选范围内的任务
         var projectOverdue = DeadlineTasks
-            .GroupBy(t => string.IsNullOrWhiteSpace(t.ProjectName) ? "未命名项目" : t.ProjectName)
-            .Select(g => new { Name = g.Key, Due = g.Count(), Overdue = g.Count(IsOverdue) })
+            .GroupBy(t => new { t.ProjectId, t.ProjectName })
+            .Select(g => new { Name = g.Key.ProjectName, Due = g.Count(), Overdue = g.Count(t => IsOverdue(t) || (t.Status == TaskStatus.Completed && CompletionAt(t) > t.EndTime)) })
             .Where(x => x.Due > 0)
             .OrderByDescending(x => x.Overdue * 100.0 / x.Due).ThenBy(x => x.Name)
             .Take(12).ToList();
@@ -72,7 +70,7 @@ public class IndexModel : EffectivenessPageModel
         ProjectOverdueRates = projectOverdue.Select(x => Math.Round(x.Overdue * 100.0 / x.Due, 1)).ToList();
         ProjectOverdueTexts = projectOverdue.Select(x => $"逾期 {x.Overdue} / 到期 {x.Due}").ToList();
 
-        var loads = Tasks.Where(t => t.Status != TaskStatus.Completed)
+        var loads = CurrentLoad
             .GroupBy(t => string.IsNullOrWhiteSpace(t.AssigneeName) ? "未分配" : t.AssigneeName!)
             .Select(g => new { Name = g.Key, Count = g.Count() })
             .OrderByDescending(x => x.Count).ThenBy(x => x.Name).Take(10).ToList();
