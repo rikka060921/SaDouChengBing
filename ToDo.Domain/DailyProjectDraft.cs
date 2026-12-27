@@ -79,9 +79,20 @@ public sealed record DailyProjectDraft(int ProjectId, string ProjectName, string
             foreach (var d in documents) Add(d.ProjectId, $"上传资料「{d.FileName}」v{d.VersionNumber}");
         }
 
+        // Private candidates are shown only in the author's confirmation form, never directly to the weekly generator.
+        var captures = await context.PersonalWorkNotes.AsNoTracking().Where(n => ids.Contains(n.ProjectId)
+            && n.UserId == userId && n.CreatedAt >= date && n.CreatedAt < until).OrderBy(n => n.CreatedAt).ToListAsync(ct);
+        var commits = await context.ProjectGitCommits.AsNoTracking().Where(c => ids.Contains(c.ProjectId)
+            && c.MappedUserId == userId && c.CommittedAt >= date && c.CommittedAt < until)
+            .OrderBy(c => c.CommittedAt).ToListAsync(ct);
+        foreach (var note in captures) Add(note.ProjectId, "速记：" + note.Content);
+        foreach (var commit in commits) Add(commit.ProjectId, $"Git {commit.Sha[..8]}：{commit.Subject}");
+        var extra = captures.Select(n => n.ProjectId).Concat(commits.Select(c => c.ProjectId)).ToHashSet();
         return ids.Where(id => notes.ContainsKey(id) || system.ContainsKey(id) || records.ContainsKey(id))
-            .Select(id => new DailyProjectDraft(id, names[id], system.ContainsKey(id) ? "系统日报 · 项目分项" : "本人当日工作记录",
-                system.GetValueOrDefault(id) ?? string.Join("\n", records.GetValueOrDefault(id) ?? []),
+            .Select(id => new DailyProjectDraft(id, names[id], extra.Contains(id) ? "本人工作记录与速记 / Git 候选" :
+                    system.ContainsKey(id) ? "系统日报 · 项目分项" : "本人当日工作记录",
+                string.Join("\n", new[] { system.GetValueOrDefault(id), string.Join("\n", records.GetValueOrDefault(id) ?? []) }
+                    .Where(s => !string.IsNullOrWhiteSpace(s))),
                 notes.GetValueOrDefault(id)?.Content, notes.GetValueOrDefault(id)?.Revision ?? 0))
             .OrderBy(d => d.Revision > 0).ThenBy(d => d.ProjectName).ToList();
     }

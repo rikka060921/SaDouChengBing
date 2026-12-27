@@ -8,6 +8,18 @@ namespace ToDo.Test;
 public sealed class MigrationSafetyTests
 {
     [Fact]
+    public void WorkCapture_AddsTwoTablesOnly()
+    {
+        using var context = MultiProjectContext();
+        var sql = context.GetService<IMigrator>().GenerateScript("20261215231212_AddPersonalDailyBodyRevision",
+            "20261227131825_AddWorkCapture");
+        Assert.Contains("CREATE TABLE `personal_work_notes`", sql);
+        Assert.Contains("CREATE TABLE `project_git_commits`", sql);
+        foreach (var op in new[] { "ALTER ", "DROP ", "DELETE ", "UPDATE " })
+            Assert.DoesNotContain(op, sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void PersonalDailyBodyUpgrade_OnlyAddsRevisionColumns()
     {
         using var context = MultiProjectContext();

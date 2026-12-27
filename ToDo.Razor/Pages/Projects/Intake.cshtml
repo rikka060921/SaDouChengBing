@@ -1,0 +1,242 @@
+@page
+@using ToDo.Domain
+@model ToDo.Razor.Pages.Projects.IntakeModel
+@{
+    ViewData["Title"] = "快速接入";
+    var step = Model.Review != null ? 3 : Model.Plan != null ? 2 : 1;
+    var scope = Model.Scope;
+}
+<link rel="stylesheet" href="~/css/intake.css" asp-append-version="true" />
+<div class="intake" id="intake">
+    <a class="small" asp-page="/Projects/Index">← 项目列表</a>
+    @if (Model.ProjectId == 0)
+    {
+        <h1 class="page-heading my-3">从哪个项目开始？</h1>
+        <p class="text-muted">选择你管理的活跃项目，把散落的记录整理成任务。</p>
+        <div class="list-group">
+            @foreach (var p in Model.Projects)
+            {
+                <a class="list-group-item list-group-item-action py-3" asp-page="./Intake" asp-route-projectId="@p.Key">@p.Value <span class="float-end text-primary">快速接入 →</span></a>
+            }
+        </div>
+        @if (!Model.Projects.Any()) { <p class="mt-3">暂无可以管理的项目，请联系负责人或<a asp-page="Create">新建项目</a>。</p> }
+    }
+    else
+    {
+        <div class="d-flex gap-3 justify-content-between align-items-center flex-wrap my-3">
+            <div><h1 class="page-heading">快速接入</h1><a asp-page="/Tasks/Index" asp-route-projectId="@Model.ProjectId">@scope.ProjectName</a></div>
+            <ol class="intake-steps">
+                @foreach (var item in new[] { (1, "选来源"), (2, "核对任务"), (3, "确认写入") })
+                {
+                    <li aria-current="@(step == item.Item1 ? "step" : null)">@item.Item1 · @item.Item2</li>
+                }
+            </ol>
+        </div>
+        @if (Model.Error != null)
+        {
+            <div class="alert alert-warning" role="alert">@Model.Error</div>
+        }
+        @if (Model.Restart)
+        {
+            <a class="btn btn-primary" asp-page="./Intake" asp-route-projectId="@Model.ProjectId">重新整理</a>
+        }
+        else if (Model.Review is { } changes)
+        {
+            var added = changes.Count(c => c.TaskId == null);
+            <section class="intake-panel">
+                <h2>新增 @added 项，更新 @(changes.Count - added) 项</h2>
+                <p class="text-muted">仅写入以下变更。新增均为未开始的人工任务。未列出的记录、历史状态和验收结论保持不变。</p>
+                @foreach (var change in changes)
+                {
+                    var existing = scope.Tasks.Find(t => t.Id == change.TaskId);
+                    <article class="intake-review">
+                        <div class="small text-muted">@change.Source</div>
+                        <h3>@(existing == null ? "新增" : $"更新 #{existing.Id}") · @change.Title</h3>
+                        @if (existing != null) { <div class="text-muted">原来：@IntakeValues.Of(existing).Display(scope)</div> }
+                        <div class="text-primary">确认后：@change.Values.Display(scope)</div>
+                        @if (change.Description.Length > 0) { <p class="mb-1">@change.Description</p> }
+                        @foreach (var r in change.References) { <div class="small">关联来源：@r</div> }
+                    </article>
+                }
+            </section>
+            <form method="post" asp-page-handler="Apply" asp-route-projectId="@Model.ProjectId" class="intake-bar">
+                <input type="hidden" asp-for="Token" />
+                <a asp-page="./Intake" asp-route-projectId="@Model.ProjectId">放弃并重新整理</a>
+                <button type="submit" class="btn btn-light" asp-page-handler="Revise" asp-route-projectId="@Model.ProjectId">返回修改</button>
+                <button class="btn btn-primary">确认写入 @changes.Count 项</button>
+            </form>
+        }
+        else if (Model.Plan is { } plan)
+        {
+            <p class="text-muted">同名任务仅补缺，不覆盖原说明。仅勾选你想处理的行；未改动的任务会跳过。新增截止日默认 18:00，已有时间保留。</p>
+            @if (plan.Skipped.Count > 0)
+            {
+                <details class="intake-panel mb-3"><summary>已跳过 @plan.Skipped.Count 条 · 查看原因</summary>
+                    <ul class="mt-3">@foreach (var reason in plan.Skipped) { <li>@reason</li> }</ul>
+                </details>
+            }
+            @if (Model.Rows.Count == 0)
+            {
+                <a asp-page="./Intake" asp-route-projectId="@Model.ProjectId">没有需要处理的记录，重新选择</a>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="Review" asp-route-projectId="@Model.ProjectId" id="intake-editor">
+                    <input type="hidden" asp-for="Token" />
+                    <div class="intake-panel mb-3" data-bulk>
+                        <div class="d-flex gap-3 flex-wrap align-items-center mb-3">
+                            <h2 class="m-0">批量设置</h2>
+                            <button type="button" class="btn btn-sm btn-outline-primary" data-select="safe">选中普通项</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" data-select="none">清空选择</button>
+                            <span class="text-muted small">历史、相似、待核对和 Git 关联请逐条勾选。</span>
+                        </div>
+                        <div class="intake-fields">
+                            <label>负责人<select class="form-select" data-field="owner"><option value="">保持原值</option>
+                                @foreach (var p in scope.People) { <option value="@p.Id">@p.Label</option> }
+                            </select></label>
+                            <label>截止日期<input type="date" class="form-control" data-field="due" min="@AppTime.Today.ToString("yyyy-MM-dd")" /></label>
+                            <label>优先级<select class="form-select" data-field="priority"><option value="">保持原值</option>
+                                <option value="0">高</option><option value="1">中</option><option value="2">低</option>
+                            </select></label>
+                            <label>分组<select class="form-select" data-field="group"><option value="">保持原值</option>
+                                <option value="-1">无分组</option>
+                                @foreach (var g in scope.Groups) { <option value="@g.Key">@g.Value</option> }
+                            </select></label>
+                        </div>
+                        <div class="mt-3 d-flex align-items-center gap-3 flex-wrap">
+                            <button type="button" class="btn btn-outline-primary btn-sm" data-apply>应用到勾选行</button>
+                            <label class="small"><input type="checkbox" data-gaps-only checked /> 负责人和日期只补空缺</label>
+                            <span id="bulk-status" class="small text-muted" role="status"></span>
+                        </div>
+                    </div>
+                    @for (var i = 0; i < Model.Rows.Count; i++)
+                    {
+                        var draft = plan.Drafts[i];
+                        var seed = draft.Seed;
+                        var task = draft.Existing;
+                        <article class="intake-panel mb-2" data-edit-row data-safe="@(draft.Hint == "" ? "yes" : "no")">
+                            <input type="hidden" asp-for="Rows[i].Index" />
+                            <div class="d-flex align-items-start gap-3">
+                                <input type="checkbox" asp-for="Rows[i].Selected" class="form-check-input" aria-label="选择 @seed.Title" data-pick />
+                                <div class="flex-grow-1 intake-body">
+                                    <label class="small text-muted" asp-for="Rows[i].Selected">
+                                        <span class="badge @(task == null ? "bg-primary" : "bg-secondary")">@(seed.LinkOnly ? "关联" : task == null ? "新增" : $"已有 #{task.Id}")</span>
+                                        @seed.Source
+                                    </label>
+                                    @if (seed.LinkOnly)
+                                    {
+                                        <h3>@seed.Title</h3>
+                                        <select class="form-select" asp-for="Rows[i].LinkTaskId" aria-label="关联已有任务" data-field="link">
+                                            <option value="">请选择本项目的未完成人工任务</option>
+                                            @foreach (var target in scope.Tasks.Where(t => t.Editable))
+                                            { <option value="@target.Id">#@target.Id @target.Title</option> }
+                                        </select>
+                                    }
+                                    else
+                                    {
+                                        @if (task == null)
+                                        {
+                                            <input class="form-control mt-2 fw-semibold" asp-for="Rows[i].Title" maxlength="255" aria-label="任务名称" />
+                                            <details class="mt-2 small" open="@(seed.Description.Length > 0)">
+                                                <summary>任务说明</summary>
+                                                <textarea class="form-control mt-2" asp-for="Rows[i].Description" maxlength="2000" rows="2" aria-label="任务说明" data-field="description"></textarea>
+                                            </details>
+                                        }
+                                        else
+                                        {
+                                            <h3><a asp-page="/Tasks/Details" asp-route-id="@task.Id" target="_blank" rel="noopener">@task.Title</a></h3>
+                                            <div class="text-muted small">当前：@IntakeValues.Of(task).Display(scope)</div>
+                                            @if (seed.Description.Length > 0) { <div class="small">来源说明（仅供核对）：@seed.Description</div> }
+                                        }
+                                        <div class="intake-fields mt-3">
+                                            <label>负责人<select asp-for="Rows[i].OwnerId" class="form-select" data-field="owner" data-original-owner="@task?.OwnerId" disabled="@(task?.CanAssign == false)">
+                                                <option value="">@(task?.OwnerId == null ? "待分配" : "保持原负责人")</option>
+                                                @foreach (var p in scope.People) { <option value="@p.Id">@p.Label</option> }
+                                            </select></label>
+                                            <label>截止日期<input type="date" class="form-control" asp-for="Rows[i].Date" data-field="due" /></label>
+                                            <label>优先级<select asp-for="Rows[i].Priority" class="form-select" data-field="priority">
+                                                <option value="0">高</option><option value="1">中</option><option value="2">低</option>
+                                            </select></label>
+                                            <label>分组<select asp-for="Rows[i].GroupId" class="form-select" data-field="group">
+                                                <option value="">@(task?.GroupId == null ? "无分组" : "保持原分组")</option>
+                                                @if (task?.GroupId != null) { <option value="-1">移出分组</option> }
+                                                @foreach (var g in scope.Groups) { <option value="@g.Key">@g.Value</option> }
+                                            </select></label>
+                                        </div>
+                                    }
+                                    @if (draft.Hint != "") { <div class="small intake-warning mt-2">@draft.Hint</div> }
+                                </div>
+                            </div>
+                        </article>
+                    }
+                    <div class="intake-bar">
+                        <a asp-page="./Intake" asp-route-projectId="@Model.ProjectId">重新选来源</a>
+                        <span class="ms-auto" role="status" data-count>已选 0 项</span>
+                        <button class="btn btn-primary">预览最终变更 →</button>
+                    </div>
+                </form>
+            }
+        }
+        else
+        {
+            <form method="post" enctype="multipart/form-data" asp-page-handler="Preview" asp-route-projectId="@Model.ProjectId">
+                <section class="intake-panel mb-3">
+                    <h2>从手头的记录开始</h2>
+                    <p class="small text-muted">每行一项，或复制表格的前 1–6 列：任务名称、负责人、截止日期、优先级、分组、说明。也可以直接选择下方已有记录。</p>
+                    <textarea asp-for="Input" rows="5" maxlength="30000" class="form-control" aria-label="工作记录"
+                              placeholder="核对需求文档 | 姓名或账号 | @AppTime.Today.AddDays(3).ToString("yyyy-MM-dd") | 高&#10;整理试用反馈"></textarea>
+                    <label class="mt-3 w-100 small">临时读取文件，不上传到项目资料
+                        <input class="form-control mt-1" type="file" asp-for="Uploads" multiple accept=".txt,.md,.markdown,.csv,.pdf,.docx,.xlsx" />
+                    </label>
+                    <div class="form-text">支持 TXT、Markdown、CSV、PDF、DOCX、XLSX。最多 5 份，每份 5 MB，正文合计不超过 3 万字。重试需重新选文件。</div>
+                    <label class="mt-3"><input class="form-check-input me-1" asp-for="UseAi" /> 用 AI 从自然语言提取待办</label>
+                    <div class="form-text">仅开启时，粘贴内容、文件和选中的资料或会议正文会发给已配置的模型，可能计费。任务、结构化行动项及开发记录直接在本地匹配。</div>
+                </section>
+                <section class="intake-panel">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <h2 class="m-0">复用已有记录</h2>
+                        <input type="search" id="intake-search" class="form-control w-auto" aria-label="搜索来源" placeholder="按标题、成员、提交号搜索" />
+                    </div>
+                    <p class="small text-muted mt-2">只列出可整理的人工任务。勾选旧档案不会改写原件。Git 只关联已有任务，也可在上方按行粘贴 git log --oneline（关闭 AI）。</p>
+                    @foreach (var warning in Model.Warnings) { <div class="intake-warning small mb-2">@warning</div> }
+                    @if (!Model.Choices.Any()) { <p>暂无可复用记录，可以从上方粘贴任务清单。</p> }
+                    @foreach (var group in Model.Choices.GroupBy(c => c.Kind))
+                    {
+                        <details class="intake-source" open="@(group.Key == IntakeSources.Work)">
+                            <summary>@group.Key <span class="text-muted small">@group.Count() 条</span></summary>
+                            @if (group.Key == IntakeSources.Work)
+                            {
+                                <div class="d-flex gap-2 flex-wrap my-2">
+                                    <button type="button" class="btn btn-outline-primary btn-sm" data-pick-source="due">选未排期（@Model.MissingDates）</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-pick-source="owner">选缺负责人</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-pick-source="all">选全部可见任务</button>
+                                </div>
+                            }
+                            <div class="intake-options">
+                                @foreach (var item in group)
+                                {
+                                    var current = group.Key == IntakeSources.Work ? scope.Tasks.Find(t => t.Id == item.Seed!.TaskId) : null;
+                                    <label data-source data-due="@(current?.Due == null ? "missing" : "set")" data-owner="@(current?.OwnerId == null ? "missing" : "set")">
+                                        <input type="checkbox" class="form-check-input" name="Selected" value="@item.Key" checked="@Model.Selected.Contains(item.Key)" data-pick />
+                                        <span>@item.Label</span>
+                                    </label>
+                                }
+                            </div>
+                        </details>
+                    }
+                    <div class="small mt-3 d-flex gap-3 flex-wrap">
+                        <a asp-page="/MeetingMinutes/Index" asp-route-filterProjectId="@Model.ProjectId">会议纪要</a>
+                        <a asp-page="./Development" asp-route-projectId="@Model.ProjectId">开发记录</a>
+                        <a asp-page="./Archives" asp-route-projectId="@Model.ProjectId">历史档案</a>
+                    </div>
+                </section>
+                <div class="intake-bar">
+                    <span class="small text-muted me-auto" role="status" data-count>每批最多 60 项</span>
+                    <button class="btn btn-light" type="button" data-select="none">清空勾选</button>
+                    <button class="btn btn-primary">生成预览 →</button>
+                </div>
+            </form>
+        }
+    }
+</div>
+<script src="~/js/intake.js" asp-append-version="true" defer></script>

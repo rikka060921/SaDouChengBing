@@ -7,6 +7,25 @@
     <partial name="_ProjectNav" view-data="ViewData" />
     <h1 class="page-heading">@Model.ProjectName · 开发记录</h1>
     <p class="page-subtitle">追溯项目从雏形到当前版本的人员与修改。Git 提交是代码证据，不等于任务验收、部署成功或当年的系统操作日志。</p>
+    <section class="card mb-3"><div class="card-body">
+        <h2 class="h5">仓库推送 · @Model.PushCount 条</h2>
+        <p class="text-muted small">仅接收已配置的仓库与分支。按项目和提交编号去重，历史快照单独保留。提交标题及账号映射仅供核对。</p>
+        <form method="get" class="d-flex gap-2 mb-2">
+            <input type="hidden" asp-for="ProjectId" />
+            <input name="Search" value="@Model.Search" class="form-control" placeholder="搜索推送与历史快照的标题或提交编号" aria-label="搜索提交" maxlength="200" />
+            <button class="btn btn-outline-primary text-nowrap">查询</button>
+        </form>
+        @if (Model.PushCount == 0) { <div class="text-muted">暂无匹配推送。管理员也可从快速接入粘贴提交记录。</div> }
+        @foreach (var push in Model.Pushes)
+        {
+            <div class="border-top py-2 text-break">
+                <code title="@push.Sha">@push.Sha[..8]</code> @push.Subject
+                <div class="small text-muted">@push.CommittedAt.ToString("yyyy-MM-dd HH:mm") · @Model.PushMembers.GetValueOrDefault(push.MappedUserId ?? 0, "未映射") · @push.Repository / @push.Branch</div>
+            </div>
+        }
+        @if (Model.PushPage > 1) { <a asp-route-projectId="@Model.ProjectId" asp-route-search="@Model.Search" asp-route-pushPage="@(Model.PushPage - 1)">上一页</a> }
+        @if (Model.PushPage * 20 < Model.PushCount) { <a asp-route-projectId="@Model.ProjectId" asp-route-search="@Model.Search" asp-route-pushPage="@(Model.PushPage + 1)">下一页</a> }
+    </div></section>
     @if(Model.Error!=null){<div class="alert alert-danger" role="alert">@Model.Error</div>}
     else if(Model.Ledger==null){<div class="alert alert-info">尚未补录开发记录；已有任务、会议和资料不受影响。</div>}
     else

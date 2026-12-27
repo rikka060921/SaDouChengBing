@@ -12,11 +12,15 @@
         <div class="row g-2">
         @foreach (var project in Model.TeamAttention)
         {
-            <div class="col-12 col-md-6"><a class="card card-body h-100 text-decoration-none" asp-page="/Tasks/Index" asp-route-projectId="@project.ProjectId">
+            <div class="col-12 col-md-6"><div class="card card-body h-100">
                 <span class="fw-semibold text-dark">@project.ProjectName</span>
                 <span class="small text-muted mt-1">@project.Blocked 项阻塞 · @project.Overdue 项逾期 · @project.WaitingReview 项待验收</span>
-                <span class="small mt-2">查看任务，处理阻塞或安排验收 →</span>
-            </a></div>
+                <a class="small mt-2" asp-page="/Tasks/Index" asp-route-projectId="@project.ProjectId">查看任务，处理阻塞或安排验收 →</a>
+                @if (project.Unplanned > 0)
+                {
+                    <a class="small mt-2" asp-page="/Projects/Intake" asp-route-projectId="@project.ProjectId" asp-route-gaps="true">@project.Unplanned 项缺负责人或截止时间 · 批量补齐 →</a>
+                }
+            </div></div>
         }
         </div>
     </section>

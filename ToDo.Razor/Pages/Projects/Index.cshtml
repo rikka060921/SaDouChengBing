@@ -24,13 +24,16 @@
 }
 
 <!-- 标题和新建按钮区域 -->
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-4">
     <div><h1 class="page-heading">项目</h1><div class="page-subtitle">进入项目空间，统一管理任务、资料与会议。</div></div>
     @if (User.Identity?.IsAuthenticated == true)
     {
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             <a href="/Projects/Create" class="btn btn-primary">
                 <i class="bi bi-plus"></i> 新建项目
+            </a>
+            <a asp-page="/Projects/Intake" class="btn btn-outline-primary">
+                <i class="bi bi-box-arrow-in-down"></i> 快速接入
             </a>
             <!-- 修复：正确跳转，传projectId=0 -->
             <a asp-page="/Tasks/SplitTask" asp-route-projectId="0" class="btn btn-outline-secondary">
@@ -146,6 +149,7 @@
                                             }
                                             @if (canManageProject && isProjectActive)
                                             {
+                                                <li><a asp-page="/Projects/Intake" asp-route-projectId="@project.Id" class="dropdown-item">快速接入 / 批量整理</a></li>
                                                 <li><a asp-page="/TaskGroups/Index" asp-route-projectId="@project.Id" class="dropdown-item">管理分组</a></li>
                                                 <li><hr class="dropdown-divider" /></li>
                                                 <li><button class="dropdown-item archive-btn" data-project-id="@project.Id" data-current-filter="@(Model.IsArchivedFilter?.ToString().ToLower())">归档项目</button></li>

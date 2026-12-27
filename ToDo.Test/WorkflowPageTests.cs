@@ -18,7 +18,7 @@ namespace ToDo.Test;
 // 本地随机端口、临时库和真实 Razor 表单（包括防伪令牌），不启动模型或后台队列。
 public sealed class WorkflowPageTests
 {
-    private static async Task<WebApplication> StartAsync()
+    internal static async Task<WebApplication> StartAsync()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -31,6 +31,7 @@ public sealed class WorkflowPageTests
         builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseInMemoryDatabase(database));
         builder.Services.AddIdentity<ApplicationUser, IdentityRole<int>>().AddEntityFrameworkStores<ApplicationDbContext>();
         builder.Services.AddRazorPages().AddApplicationPart(typeof(OrganizeModel).Assembly);
+        builder.Services.AddScoped<ProjectDocumentService>();
         builder.Services.AddScoped(sp => new WorkReportService(sp.GetRequiredService<ApplicationDbContext>(), null));
         builder.Services.AddScoped(sp =>
         {
@@ -63,7 +64,7 @@ public sealed class WorkflowPageTests
         return app;
     }
 
-    private static string Input(string html, string name)
+    internal static string Input(string html, string name)
     {
         var input = Regex.Match(html, $"<input[^>]*name=\"{Regex.Escape(name)}\"[^>]*>");
         Assert.True(input.Success, name);

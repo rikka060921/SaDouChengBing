@@ -16,6 +16,10 @@
         </div>
     </div>
     @if (TempData["WorkbenchMessage"] != null) { <div class="alert alert-success" role="status">@TempData["WorkbenchMessage"]</div> }
+    @if (Model.HasDraftInputs)
+    {
+        <p class="small text-muted">今天有新的个人速记或 Git 提交可用于日报。<a asp-page="/DailySummary/Organize">查看素材，按项目整理</a></p>
+    }
     @if (Model.UrgentCount > 0 && !Model.FailedTaskId.HasValue)
     {
         <div class="alert alert-warning py-2">先处理 @Model.UrgentCount 件优先或逾期事项：<a href="#action-reminders">查看提醒 ↓</a></div>

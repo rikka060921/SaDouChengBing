@@ -1,0 +1,70 @@
+@page
+@model ToDo.Razor.Pages.DailySummary.CaptureModel
+@{
+    ViewData["Title"] = "工作速记";
+}
+<div class="container py-4" style="max-width:760px">
+    <div class="d-flex justify-content-between gap-2 flex-wrap align-items-center mb-3">
+        <h1 class="page-heading">工作速记</h1>
+        <a asp-page="./Organize">整理今天的项目日报 →</a>
+    </div>
+    @if (TempData["CaptureResult"] != null) { <div class="alert alert-success" role="status">@TempData["CaptureResult"]</div> }
+    @if (!Model.Projects.Any()) { <p>暂时没有可以记录工作的活跃项目，请联系项目负责人。</p> }
+    else
+    {
+        <form method="post" class="card card-body mb-4">
+            <input type="hidden" asp-for="Submission" />
+            <div asp-validation-summary="All" class="text-danger"></div>
+            <label asp-for="ProjectId" class="form-label">项目</label>
+            <select asp-for="ProjectId" class="form-select mb-3" required>
+                <option value="">选择项目</option>
+                @foreach (var item in Model.Projects) { <option value="@item.Key">@item.Value</option> }
+            </select>
+            <label asp-for="Note" class="form-label">今天做了什么？</label>
+            <textarea asp-for="Note" class="form-control" placeholder="例如：已完成日报导出测试，明天核对表格样式，需要同事补一个空数据样例。" required rows="4" maxlength="1000" autofocus></textarea>
+            <label asp-for="TaskChoice" class="form-label mt-3">记录到</label>
+            <select asp-for="TaskChoice" class="form-select">
+                <option value="">个人速记 · 仅自己可见</option>
+                @foreach (var task in Model.Work)
+                {
+                    <option data-project="@task.ProjectId" value="@task.Id:@task.ConcurrencyVersion">任务进展 · @Model.Projects[task.ProjectId] / #@task.Id @task.Title</option>
+                }
+            </select>
+            <p class="small text-muted mt-2" id="capture-hint">只在“按项目整理”中提供日报素材，不自动共享、派单或调用模型。</p>
+            <button class="btn btn-primary align-self-end" id="capture-save">保存个人速记</button>
+        </form>
+        <section>
+            <h2 class="h5">今天的个人速记</h2>
+            <p class="small text-muted">最近 20 条。已保存过人工日报时，新速记在“查看来源”里，不覆盖人工稿。</p>
+            @foreach (var n in Model.Notes)
+            {
+                <div class="border-bottom py-2 text-break">
+                    <small class="text-muted">@n.CreatedAt.ToString("HH:mm") · @Model.Projects[n.ProjectId]</small>
+                    <div style="white-space:pre-wrap">@n.Content</div>
+                </div>
+            }
+        </section>
+    }
+</div>
+@section Scripts {
+<script>
+(() => {
+    const project = document.getElementById('ProjectId');
+    const target = document.getElementById('TaskChoice');
+    if (!target) return;
+    const hint = document.getElementById('capture-hint');
+    const original = hint.textContent;
+    const refresh = () => {
+        for (const option of target.querySelectorAll('[data-project]')) {
+            option.hidden = option.disabled = option.dataset.project !== project.value;
+            if (option.disabled && option.selected) target.value = '';
+        }
+        hint.textContent = target.value ? '这条内容将对任务可见人员公开，并把未开始的任务设为进行中。不改变进度百分比或提交验收。' : original;
+        document.getElementById('capture-save').textContent = target.value ? '确认公开并更新任务' : '保存个人速记';
+    };
+    project.addEventListener('change', refresh);
+    target.addEventListener('change', refresh);
+    refresh();
+})();
+</script>
+}

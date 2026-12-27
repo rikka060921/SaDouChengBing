@@ -3041,6 +3041,33 @@ namespace ToDo.Context.Migrations
                     b.ToTable("MeetingVersions");
                 });
 
+            modelBuilder.Entity("ToDo.Entities.PersonalWorkNote", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "ProjectId", "CreatedAt");
+
+                    b.ToTable("personal_work_notes");
+                });
+
             modelBuilder.Entity("ToDo.Entities.ProjectActivityRecord", b =>
                 {
                     b.Property<long>("Id")
@@ -3221,6 +3248,46 @@ namespace ToDo.Context.Migrations
                     b.HasIndex("ProjectId", "ProjectDocumentId");
 
                     b.ToTable("project_document_chunks");
+                });
+
+            modelBuilder.Entity("ToDo.Entities.ProjectGitCommit", b =>
+                {
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Sha")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Branch")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<DateTime>("CommittedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("MappedUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ReceivedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Repository")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.HasKey("ProjectId", "Sha");
+
+                    b.HasIndex("ProjectId", "CommittedAt");
+
+                    b.ToTable("project_git_commits");
                 });
 
             modelBuilder.Entity("ToDo.Entities.ProjectHistoryEntry", b =>

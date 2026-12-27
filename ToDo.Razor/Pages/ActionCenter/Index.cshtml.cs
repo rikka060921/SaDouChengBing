@@ -19,6 +19,7 @@ public sealed class IndexModel(ApplicationDbContext context, UserManager<Applica
     public int[] PriorityCounts { get; } = new int[4];
     public string[] PriorityLabels { get; } = ["优先处理", "已逾期", "24 小时内到期", "待处理"];
     public int MyActiveTaskCount { get; set; }
+    public bool HasDraftInputs { get; private set; }
     public IReadOnlyList<ToDoTask> MyWork { get; set; } = [];
     public IReadOnlyList<TeamProjectAttention> TeamAttention { get; set; } = [];
     public int? FailedTaskId { get; set; }
@@ -37,6 +38,7 @@ public sealed class IndexModel(ApplicationDbContext context, UserManager<Applica
         if (user.IsDeleted || user.Status != UserStatus.Active) return Forbid();
         MyActiveTaskCount = await new TaskProgressService(context).MyActiveTasks(user.Id).CountAsync(HttpContext.RequestAborted);
         var workbench = new TeamWorkbenchService(context);
+        HasDraftInputs = await workbench.HasDraftInputsAsync(user, AppTime.Today, HttpContext.RequestAborted);
         MyWork = await workbench.MyWorkAsync(user.Id, HttpContext.RequestAborted);
         TeamAttention = await workbench.ManagedAttentionAsync(user.Id, AppTime.Now, HttpContext.RequestAborted);
         var cards = await new PersonalActionService(context, approvals).GetAsync(user, AppTime.Now, HttpContext.RequestAborted);

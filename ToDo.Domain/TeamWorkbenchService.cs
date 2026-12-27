@@ -5,7 +5,7 @@ using TaskStatus = ToDo.Entities.TaskStatus;
 
 namespace ToDo.Domain;
 
-public sealed record TeamProjectAttention(int ProjectId, string ProjectName, int Overdue, int WaitingReview, int Blocked);
+public sealed record TeamProjectAttention(int ProjectId, string ProjectName, int Overdue, int WaitingReview, int Blocked, int Unplanned);
 public sealed record ProjectGettingStarted(int ProjectId, bool HasMembers, bool HasDocuments, bool HasTask, bool HasAuthorizedAgent);
 
 /// <summary>Read-only views of existing work, not another task or notification lifecycle.</summary>
@@ -26,9 +26,33 @@ public sealed class TeamWorkbenchService(ApplicationDbContext context)
             context.ToDoTasks.Count(t => t.ProjectId == p.Id && !t.IsDeleted && !t.IsCompleted && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled && t.EndTime < now),
             context.ToDoTasks.Count(t => t.ProjectId == p.Id && !t.IsDeleted && t.Status == TaskStatus.PendingConfirmation),
             context.ToDoTasks.Count(t => t.ProjectId == p.Id && !t.IsDeleted && !t.IsCompleted && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled
-                && (t.AgentExecutionStatus == AgentTaskExecutionStatus.Failed || t.AgentExecutionStatus == AgentTaskExecutionStatus.Paused || t.ReworkCount >= 2))))
+                && (t.AgentExecutionStatus == AgentTaskExecutionStatus.Failed || t.AgentExecutionStatus == AgentTaskExecutionStatus.Paused || t.ReworkCount >= 2)),
+            context.ToDoTasks.Count(t => t.ProjectId == p.Id && !t.IsDeleted && !t.IsCompleted
+                && (t.Status == TaskStatus.NotStarted || t.Status == TaskStatus.InProgress)
+                && t.AssigneeType == TaskAssigneeType.Human && t.AgentDefinitionId == null
+                && t.AgentExecutionStatus == AgentTaskExecutionStatus.None
+                && (t.EndTime == null || (t.AssigneeId == null && t.ClaimerId == null)))))
             .ToListAsync(ct);
-        return counts.Where(p => p.Overdue + p.WaitingReview + p.Blocked > 0).OrderByDescending(p => p.Blocked).ThenByDescending(p => p.Overdue).ThenBy(p => p.ProjectId).Take(5).ToList();
+        return counts.Where(p => p.Overdue + p.WaitingReview + p.Blocked + p.Unplanned > 0)
+            .OrderByDescending(p => p.Blocked).ThenByDescending(p => p.Overdue).ThenByDescending(p => p.WaitingReview)
+            .ThenByDescending(p => p.Unplanned).ThenBy(p => p.ProjectId).Take(5).ToList();
+    }
+
+    public async Task<bool> HasDraftInputsAsync(ApplicationUser user, DateTime date, CancellationToken ct = default)
+    {
+        if (user.IsDeleted || user.Status != UserStatus.Active) return false;
+        var projects = await new DailyReportService(context, null!).GetAccessibleProjects(user, activeOnly: true);
+        var ids = projects.Select(p => int.Parse(p.Value)).ToArray();
+        if (ids.Length == 0) return false;
+        var day = date.Date;
+        var until = day.AddDays(1);
+        var shared = context.DailyReportSupplements.Where(s => s.UserId == user.Id && s.ReportDate == day);
+        return await context.PersonalWorkNotes.AnyAsync(n => ids.Contains(n.ProjectId) && n.UserId == user.Id
+                && n.CreatedAt >= day && n.CreatedAt < until
+                && !shared.Any(s => s.ProjectId == n.ProjectId && s.CreatedAt >= n.CreatedAt), ct)
+            || await context.ProjectGitCommits.AnyAsync(c => ids.Contains(c.ProjectId) && c.MappedUserId == user.Id
+                && c.CommittedAt >= day && c.CommittedAt < until
+                && !shared.Any(s => s.ProjectId == c.ProjectId && s.CreatedAt >= c.ReceivedAt), ct);
     }
 
     public async Task<ProjectGettingStarted?> GettingStartedAsync(int projectId, int userId, CancellationToken ct = default)

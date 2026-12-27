@@ -65,6 +65,7 @@ public class DetailsModel : PageModel
     [BindProperty] public string PlanFeedback { get; set; } = string.Empty;
     public List<TaskComment> Comments { get; set; } = new();
     public List<ToDoTask> SubTasks { get; set; } = new();
+    public List<ProjectGitCommit> GitMentions { get; private set; } = [];
     public List<TaskLabel> Labels { get; set; } = new();
     public AgentWorkItem? LatestAgentWorkItem { get; set; }
     public List<AgentWorkItem> AgentWorkItems { get; set; } = [];
@@ -103,6 +104,11 @@ public class DetailsModel : PageModel
             || TaskDetail.Project?.LeaderUserId == currentUser.Id
             || await _dbcontext.ProjectUsers.AnyAsync(item => item.ProjectId == TaskDetail.ProjectId && item.UserId == currentUser.Id);
         if (!canAccessProject) return Forbid();
+        var marker = "#" + TaskDetail.Id;
+        var candidates = await _dbcontext.ProjectGitCommits.AsNoTracking()
+            .Where(c => c.ProjectId == TaskDetail.ProjectId && c.Subject.Contains(marker))
+            .OrderByDescending(c => c.CommittedAt).Take(100).ToListAsync(HttpContext.RequestAborted);
+        GitMentions = candidates.Where(c => IntakeParser.TaskMentions(c.Subject).Contains(TaskDetail.Id)).Take(10).ToList();
         ProjectRole = userId.HasValue && await _dbcontext.ProjectUsers.AnyAsync(item => item.ProjectId == TaskDetail.ProjectId && item.UserId == userId && item.ProjectRole == 0);
         var isProjectLeader = userId.HasValue && TaskDetail.Project?.LeaderUserId == userId.Value;
         var isSystemAdmin = currentUser.Role == UserRole.systemAdmin;

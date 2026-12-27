@@ -1113,6 +1113,7 @@ public class DetailsModel : PageModel
     // ===== 多项目改造：按项目分组的数据 =====
     public Dictionary<int, List<MeetingActionItem>> ActionItemsByProject { get; set; } = new();
     public Dictionary<int, Project> ProjectsById { get; set; } = new();
+    public List<MeetingAssignment> Assignments { get; private set; } = [];
     public Dictionary<int, List<ApplicationUser>> ProjectMembersByProject { get; set; } = new();
     public Dictionary<int, List<DomainSelectListItem>> ProjectTaskGroupsByProject { get; set; } = new();
     /// <summary>从哪个项目列表进入详情（URL 参数）；不存在时回退到默认项目</summary>
@@ -1311,6 +1312,7 @@ public class DetailsModel : PageModel
             .Where(a => a.MeetingMinutesId == id.Value)
             .Include(a => a.Assignee)
             .Include(a => a.MatchedTask).ThenInclude(task => task!.Assignee)
+            .Include(a => a.MatchedTask).ThenInclude(task => task!.Claimer)
             .Include(a => a.MatchedTask).ThenInclude(task => task!.Group)
             .OrderByDescending(a => a.CreatedAt)
             .ToListAsync();
@@ -1326,6 +1328,13 @@ public class DetailsModel : PageModel
         ProjectsById = await _context.Project
             .Where(p => meetingProjectIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id);
+
+        if (ActionItems.Any(a => a.IsConfirmed) && !user.IsDeleted && user.Status == UserStatus.Active)
+        {
+            var active = await new DailyReportService(_context, null!).GetAccessibleProjects(user, activeOnly: true);
+            var visible = active.Select(p => int.Parse(p.Value)).Intersect(meetingProjectIds).ToHashSet();
+            Assignments = MeetingAssignment.Build(ActionItems, MeetingMinutes.ProjectId, visible, user.Id);
+        }
 
         ActionItemsByProject = ActionItems
             .GroupBy(a => a.ProjectId ?? MeetingMinutes.ProjectId)

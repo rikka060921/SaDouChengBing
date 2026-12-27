@@ -15,6 +15,7 @@ internal static class ProjectWriteGuard
 {
     private static readonly HashSet<string> BusinessTypes = new(StringComparer.Ordinal)
     {
+        nameof(PersonalWorkNote), nameof(ProjectGitCommit),
         nameof(ToDoTask), nameof(TaskGroup), nameof(TaskComment), nameof(TaskLabel), nameof(TaskLabelLink), nameof(DailyReport), nameof(DailyReportAttachment),
         nameof(ProjectDocument), nameof(MeetingMinutes), nameof(MeetingMinutesProject),
         nameof(MeetingVersion), nameof(MeetingAttachment), nameof(MeetingActionItem),

@@ -21,6 +21,10 @@ public sealed class DevelopmentModel(ApplicationDbContext context,ProjectDocumen
     public ProjectDevelopmentLedger? Ledger{get;private set;}
     public ProjectDocument? SourceDocument{get;private set;}
     public List<ProjectGitChange> Changes{get;private set;}=[];
+    public List<ProjectGitCommit> Pushes { get; private set; } = [];
+    public Dictionary<int,string> PushMembers { get; private set; } = [];
+    [BindProperty(SupportsGet = true)] public int PushPage { get; set; } = 1;
+    public int PushCount { get; private set; }
     public List<(ProjectHistoryParticipant Person,string Account)> People{get;}=[];
     public List<ChangeLog> Imports{get;private set;}=[];
     public int Total{get;private set;}
@@ -31,8 +35,19 @@ public sealed class DevelopmentModel(ApplicationDbContext context,ProjectDocumen
         var actor=await users.GetUserAsync(User);if(actor==null)return Challenge();
         try
         {
-            var data=await new ProjectDevelopmentLedgerReader(context,documents).ReadAsync(ProjectId,actor.Id,cancellationToken);
+            if (!await documents.CanAccessProjectMaterialsAsync(ProjectId, actor, cancellationToken)) return Forbid();
             ProjectName=await context.Project.Where(p=>p.Id==ProjectId&&!p.IsDeleted).Select(p=>p.Name).SingleAsync(cancellationToken);
+            var pushes = context.ProjectGitCommits.AsNoTracking().Where(c => c.ProjectId == ProjectId);
+            Search = Search?.Trim();
+            if (!string.IsNullOrEmpty(Search)) pushes = pushes.Where(c => c.Subject.Contains(Search) || c.Sha.Contains(Search));
+            PushCount = await pushes.CountAsync(cancellationToken);
+            PushPage = Math.Clamp(PushPage, 1, Math.Max(1, (PushCount + 19) / 20));
+            Pushes = await pushes.OrderByDescending(c => c.CommittedAt).ThenBy(c => c.Sha)
+                .Skip((PushPage - 1) * 20).Take(20).ToListAsync(cancellationToken);
+            var ids = Pushes.Select(c => c.MappedUserId).OfType<int>().Distinct().ToList();
+            PushMembers = await context.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && !u.IsDeleted)
+                .ToDictionaryAsync(u => u.Id, u => u.RealName ?? u.UserName ?? "成员", cancellationToken);
+            var data=await new ProjectDevelopmentLedgerReader(context,documents).ReadAsync(ProjectId,actor.Id,cancellationToken);
             if(data==null)return Page();
             (Ledger,SourceDocument)=data.Value;
             var query=Ledger.Changes.AsEnumerable();

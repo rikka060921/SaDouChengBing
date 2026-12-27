@@ -30,6 +30,8 @@ namespace ToDo.Context
         public DbSet<TaskGroup> TaskGroups { get; set; }
         public DbSet<ToDoTask> ToDoTasks { get; set; }
         public DbSet<TaskSplitSubmission> TaskSplitSubmissions { get; set; }
+        public DbSet<PersonalWorkNote> PersonalWorkNotes { get; set; }
+        public DbSet<ProjectGitCommit> ProjectGitCommits { get; set; }
         public new DbSet<ApplicationUser> Users { get; set; }
         public DbSet<ChangeLog> ChangeLogs { get; set; }
         public DbSet<ProjectUser> ProjectUsers { get; set; }
@@ -93,6 +95,9 @@ namespace ToDo.Context
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<PersonalWorkNote>().HasIndex(n => new { n.UserId, n.ProjectId, n.CreatedAt });
+            modelBuilder.Entity<ProjectGitCommit>().HasKey(c => new { c.ProjectId, c.Sha });
+            modelBuilder.Entity<ProjectGitCommit>().HasIndex(c => new { c.ProjectId, c.CommittedAt });
             modelBuilder.Entity<DailyReportSupplement>()
                 .HasIndex(n => new { n.UserId, n.ProjectId, n.ReportDate, n.Revision }).IsUnique();
             modelBuilder.Entity<DailyReportSupplement>().HasOne(n => n.Project).WithMany()

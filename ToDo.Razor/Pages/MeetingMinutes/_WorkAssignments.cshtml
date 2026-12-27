@@ -1,0 +1,37 @@
+@model ToDo.Razor.Pages.MeetingMinutes.DetailsModel
+@if (Model.Assignments.Count > 0)
+{
+    <section class="border rounded p-3 mb-3">
+        <h3 class="h5">会后工作安排</h3>
+        <p class="small text-muted">仅汇总已确认且可查看的活跃项目任务，按当前分工展示。未确认事项请在下方处理。</p>
+        @foreach (var project in Model.Assignments.GroupBy(a => a.ProjectId))
+        {
+            var text = string.Join("\n", project.Select(a => $"{a.Owner} · #{a.TaskId} {a.Title} · {a.Due?.ToString("yyyy-MM-dd") ?? "未排期"} · {a.State}"));
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <strong>@Model.ProjectsById[project.Key].Name</strong>
+                <span class="small">我的未完成 @project.Count(a => a.Mine && !a.Finished) · 待补信息 @project.Count(a => a.Missing) · 已完成 @project.Count(a => a.Finished)/@project.Count()</span>
+                @if (Model.CanApproveWrites && project.Any(a => a.Human && !a.Finished))
+                {
+                    <a class="btn btn-outline-primary btn-sm ms-auto" asp-page="/Projects/Intake" asp-route-projectId="@project.Key" asp-route-meetingId="@Model.MeetingMinutes.Id">批量调整分工与日期</a>
+                }
+            </div>
+            @foreach (var group in project.GroupBy(a => a.Owner))
+            {
+                <details open="@(group.First().Mine || group.Any(a => a.Missing) || project.Count() <= 6)" class="border-top py-2">
+                    <summary>@group.Key @(group.First().Mine ? "（我）" : "") · @group.Count() 项</summary>
+                    @foreach (var row in group)
+                    {
+                        <div class="d-flex flex-wrap gap-2 py-1 ps-3 text-break">
+                            <a asp-page="/Tasks/Details" asp-route-id="@row.TaskId">#@row.TaskId @row.Title</a>
+                            <span class="small text-muted">@row.State</span>
+                            <span class="small ms-auto @(row.Missing ? "text-warning-emphasis" : "")">@(row.Due?.ToString("yyyy-MM-dd HH:mm") ?? "未排期")</span>
+                        </div>
+                    }
+                </details>
+            }
+            <details class="mb-3"><summary class="small text-primary">展开可复制的项目分工清单</summary>
+                <textarea class="form-control mt-2" aria-label="项目分工清单" readonly rows="5">@text</textarea>
+            </details>
+        }
+    </section>
+}

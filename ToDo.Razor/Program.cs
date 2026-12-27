@@ -350,6 +350,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapRazorPages();
+app.MapPost("/api/projects/{projectId:int}/git/push", ToDo.Razor.GitPushEndpoint.ReceiveAsync).AllowAnonymous();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" })).AllowAnonymous();
 app.MapGet("/health/ready", async (AutomationHealthService health, CancellationToken cancellationToken) =>
 {
